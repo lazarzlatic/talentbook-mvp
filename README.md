@@ -6,7 +6,11 @@ A small proof-of-concept people directory, a stripped-down LinkedIn: profiles, w
 
 ## Run it
 
+Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+
 ```bash
+git clone https://github.com/lazarzlatic/talentbook-mvp.git
+cd talentbook-mvp
 docker compose up --build
 ```
 
