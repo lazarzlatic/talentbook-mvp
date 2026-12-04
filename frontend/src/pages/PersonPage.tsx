@@ -191,7 +191,7 @@ export default function PersonPage() {
             <Box key={cat}>
               <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>{CATEGORY_LABEL[cat] ?? (cat === 'other' ? 'Ostalo' : cat)}</Typography>
               <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75, mt: 0.5 }}>
-                {list.map((s) => <SkillChip key={s.skill_id} name={s.name} level={s.level} onClick={() => navigate(`/?skills=${encodeURIComponent(s.name)}`)} />)}
+                {list.map((s) => <SkillChip key={s.skill_id} name={s.name} level={s.level} onClick={() => navigate(`/people?skills=${encodeURIComponent(s.name)}`)} />)}
               </Stack>
             </Box>
           ))}
@@ -276,7 +276,7 @@ export default function PersonPage() {
         <DialogContent>Briše se profil sa iskustvom, obrazovanjem, veštinama, kvalifikacijama i pripadnostima centrima.</DialogContent>
         <DialogActions>
           <Button onClick={() => setModal(null)}>Otkaži</Button>
-          <Button color="error" variant="contained" onClick={() => api.deletePerson(p.id).then(() => navigate('/'))}>Obriši</Button>
+          <Button color="error" variant="contained" onClick={() => api.deletePerson(p.id).then(() => navigate('/people'))}>Obriši</Button>
         </DialogActions>
       </Dialog>
     </Stack>

@@ -526,6 +526,15 @@ class MatchedSkill(BaseModel):
     level: int
 
 
+class CurrentRole(BaseModel):
+    site_id: int
+    site_name: str
+    city: str | None
+    role: str
+    is_backup: bool
+    tenure_months: int
+
+
 class PersonSearchItem(BaseModel):
     id: int
     first_name: str
@@ -542,6 +551,12 @@ class PersonSearchItem(BaseModel):
     matched_skills: list[MatchedSkill]
     top_skills: list[MatchedSkill]
     score: float
+    current_roles: list[CurrentRole] = []
+    areas: list[str] = []
+    gcp_valid: bool = False
+    gcp_expiring: bool = False
+    availability: str | None = None
+    availability_unconfirmed: bool = True
 
 
 class SearchResult(BaseModel):
@@ -781,3 +796,98 @@ class SiteStudyRow(StudySiteSummary):
 
 SiteProfile.model_rebuild()
 PersonProfile.model_rebuild()
+
+
+# ------------------------------------------------------------------ FR-08 "Nađi tim"
+class SiteSearchIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "indication_id": 1234, "phase": "III", "country": "Srbija", "city": "Beograd", "patients_needed": 12,
+        "required_roles": ["PI", "CRC", "STUDY_NURSE"], "required_equipment": ["zamrzivač -80°C"],
+        "required_skills": ["Medidata Rave"], "languages": ["en"],
+        "weights": {"patients": 30, "experience": 20, "performance": 20, "capacity": 10, "startup": 10, "cooperation": 10},
+        "limit": 20, "offset": 0,
+    }]})
+
+    indication_id: int
+    phase: Literal["I", "II", "III", "IV"] | None = None
+    country: str | None = None
+    city: str | None = None
+    patients_needed: int | None = Field(None, ge=1, le=10000)
+    required_roles: list[Literal["PI", "SUB_I", "CRC", "STUDY_NURSE", "PHARMACIST"]] = Field(default_factory=lambda: ["PI", "CRC"])
+    required_equipment: list[str] = Field(default_factory=list)
+    required_skills: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    weights: dict[str, float] | None = None
+    limit: int = Field(20, ge=1, le=200)
+    offset: int = Field(0, ge=0)
+
+
+class SearchBadge(BaseModel):
+    code: str
+    label: str
+    tone: str
+
+
+class ScorePart(BaseModel):
+    key: str
+    label: str
+    weight: float
+    score: float | None = Field(description="0..1, null = no data (part left out, weights redistributed)")
+    has_data: bool
+    points: float | None = Field(description="Points this part adds to the 0–100 total")
+    detail: str
+
+
+class TeamMember(BaseModel):
+    role: str
+    person_id: int
+    name: str
+    is_backup: bool
+    tenure_months: int
+    gcp_valid: bool
+    data_source: str
+
+
+class SearchPI(BaseModel):
+    id: int
+    name: str
+    specialty: str | None
+    data_source: str
+    studies_in_indication: int
+    studies_in_area: int
+    active_studies: int
+    availability: str | None
+    gcp_valid: bool
+    gcp_expiring: bool
+
+
+class SiteSearchItem(BaseModel):
+    site: SiteRef
+    employer: EmployerRef
+    pi: SearchPI
+    team: list[TeamMember]
+    patients_per_year: int | None
+    score: float
+    parts: list[ScorePart]
+    missing_parts: list[str]
+    missing_roles: list[str]
+    badges: list[SearchBadge]
+
+
+class Exclusion(BaseModel):
+    code: str
+    label: str
+    count: int
+
+
+class SiteSearchOut(BaseModel):
+    total: int
+    weights: dict[str, float]
+    excluded: list[Exclusion]
+    items: list[SiteSearchItem]
+
+
+class SearchOptions(BaseModel):
+    equipment: list[str]
+    weights: dict[str, float]
+    weight_labels: dict[str, str]

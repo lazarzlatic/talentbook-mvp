@@ -30,7 +30,7 @@ export default function SkillsPage() {
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
               {list.map((s) => (
                 <Badge key={s.id} badgeContent={s.people_count} color="primary" max={999}>
-                  <Chip label={s.name} clickable variant="outlined" onClick={() => navigate(`/?skills=${encodeURIComponent(s.name)}`)} />
+                  <Chip label={s.name} clickable variant="outlined" onClick={() => navigate(`/people?skills=${encodeURIComponent(s.name)}`)} />
                 </Badge>
               ))}
             </Box>
