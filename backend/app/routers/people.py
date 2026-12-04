@@ -4,6 +4,8 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy import and_, desc, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -11,6 +13,8 @@ from .. import schemas as s
 from ..auth import CurrentPrincipal
 from ..db import get_db
 from ..models import (
+    ComplianceFlag,
+    Rating,
     Education,
     Employment,
     Indication,
@@ -294,8 +298,39 @@ def update_person(person_id: int, body: s.PersonIn, p: CurrentPrincipal, db: DB)
     return _profile(db, _load(db, person_id))
 
 
-@router.delete("/people/{person_id}", status_code=204, tags=["people"])
+# ---------------------------------------------------------------- NFR-06 GDPR / ZZPL
+def _columns(obj) -> dict:
+    return {c.key: getattr(obj, c.key) for c in obj.__mapper__.column_attrs}
+
+
+@router.get("/people/{person_id}/export", tags=["people"], summary="Izvoz svih podataka o osobi (JSON, GDPR/ZZPL)")
+def export_person(person_id: int, p: CurrentPrincipal, db: DB):
+    """Everything stored about one person in this CRO's data: profile, career, education, skills, qualifications,
+    declared indications, site roles, study roles, ratings of the person and compliance findings."""
+    person = get_visible(db, Person, person_id, label="Person")
+    by_person = lambda model: [_columns(x) for x in db.scalars(select(model).where(model.person_id == person_id).order_by(model.id))]  # noqa: E731
+    data = {
+        "exported_at": date.today(),
+        "person": _columns(person),
+        "employments": by_person(Employment),
+        "educations": by_person(Education),
+        "skills": [{**_columns(x), "skill": x.skill.name} for x in db.scalars(select(PersonSkill).where(PersonSkill.person_id == person_id))],
+        "qualifications": by_person(Qualification),
+        "indications": by_person(PersonIndication),
+        "site_roles": by_person(SiteStaff),
+        "study_roles": by_person(StudyRole),
+        "ratings": by_person(Rating),
+        "compliance_flags": by_person(ComplianceFlag),
+    }
+    name = f"osoba-{person_id}.json"
+    return JSONResponse(jsonable_encoder(data), headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.delete("/people/{person_id}", status_code=204, tags=["people"],
+               summary="Brisanje osobe sa svim povezanim podacima (GDPR/ZZPL)")
 def delete_person(person_id: int, p: CurrentPrincipal, db: DB):
+    """Deletes the person and every row about them (career, skills, qualifications, site and study roles, ratings of the
+    person, compliance findings). Site-level study metrics stay: they are aggregate and name no one."""
     person = _writable_person(db, p, person_id)
     db.delete(person)
     commit(db)

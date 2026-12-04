@@ -1,9 +1,10 @@
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Link, Stack, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Link, Stack, Tooltip, Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import BusinessIcon from '@mui/icons-material/Business'
 import DeleteIcon from '@mui/icons-material/DeleteOutlined'
+import DownloadIcon from '@mui/icons-material/DownloadOutlined'
 import EditIcon from '@mui/icons-material/EditOutlined'
 import LocalHospitalIcon from '@mui/icons-material/LocalHospitalOutlined'
 import SchoolIcon from '@mui/icons-material/School'
@@ -74,6 +75,9 @@ export default function PersonPage() {
               <PersonAvatar first={p.first_name} last={p.last_name} size={96} />
             </Box>
             <Box sx={{ flex: 1 }} />
+            <Tooltip title="Izvoz svih podataka o osobi (JSON, GDPR/ZZPL)">
+              <IconButton onClick={() => api.exportPerson(p.id).catch((e) => setError(e.message))}><DownloadIcon /></IconButton>
+            </Tooltip>
             {canEdit && <IconButton onClick={() => setModal({ kind: 'person' })}><EditIcon /></IconButton>}
             {canEdit && <IconButton onClick={() => setModal({ kind: 'delete' })}><DeleteIcon /></IconButton>}
           </Stack>
@@ -273,7 +277,10 @@ export default function PersonPage() {
         onClose={() => setModal(null)} onSaved={saved} />
       <Dialog open={modal?.kind === 'delete'} onClose={() => setModal(null)}>
         <DialogTitle>Obrisati {personName(p)}?</DialogTitle>
-        <DialogContent>Briše se profil sa iskustvom, obrazovanjem, veštinama, kvalifikacijama i pripadnostima centrima.</DialogContent>
+        <DialogContent>
+          Briše se profil i svi podaci o osobi: iskustvo, obrazovanje, veštine, kvalifikacije, pripadnosti centrima, uloge na studijama,
+          ocene i nalazi. Zbirne metrike centra na studijama ostaju (ne sadrže ime). Pre brisanja možete preuzeti izvoz (ikonica za preuzimanje).
+        </DialogContent>
         <DialogActions>
           <Button onClick={() => setModal(null)}>Otkaži</Button>
           <Button color="error" variant="contained" onClick={() => api.deletePerson(p.id).then(() => navigate('/people'))}>Obriši</Button>

@@ -5,11 +5,14 @@ from collections import defaultdict
 from datetime import date
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, joinedload
+from types import SimpleNamespace as NS
+
+from sqlalchemy import Integer, any_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Session
 
 from . import scoring
-from .models import (ComplianceFlag, Indication, Person, PersonIndication, PersonSkill, Qualification, Rating, Site,
+from .models import (ComplianceFlag, Employer, Indication, Person, PersonIndication, PersonSkill, Qualification, Rating, Site,
                      SiteIndication, SiteStaff, Skill, Study, StudyRole, StudySite)
 from .services import availability_unconfirmed, gcp_expiring, gcp_valid, months_between
 from .studies import ACTIVE, current_ratings, derived_metrics, is_active_flag, summarize
@@ -25,17 +28,9 @@ EXCLUSIONS = {
 }
 
 
-def _chunks(ids: list[int], n: int = 5000):
-    for i in range(0, len(ids), n):
-        yield ids[i:i + n]
-
-
-def _in(db: Session, stmt_for, ids):
-    """Run `stmt_for(chunk)` for chunks of ids (keeps IN lists bounded) and concatenate the rows."""
-    out = []
-    for chunk in _chunks(list(ids)):
-        out.extend(db.execute(stmt_for(chunk)).all())
-    return out
+def _any(col, ids):
+    """`col = ANY(:array)`: one array parameter instead of thousands of IN parameters."""
+    return col == any_(literal(list(ids), ARRAY(Integer)))
 
 
 def _badge(code: str, label: str, tone: str = "default") -> dict:
@@ -58,21 +53,18 @@ def search_sites(db: Session, q, today: date | None = None) -> dict:
     weights = scoring.normalize_weights(q.weights)
 
     # ---------------------------------------------------------- 1. sites (location, equipment)
-    stmt = select(Site).options(joinedload(Site.employer))
+    # Column selects (no ORM identity map) keep this fast at 10k people / 2k sites (NFR-02); tenancy still applies.
+    stmt = select(Site.id, Site.name, Site.city, Site.equipment, Employer.id, Employer.name, Employer.kind, Employer.city) \
+        .join(Employer, Site.employer_id == Employer.id)
     if q.country:
         stmt = stmt.where(Site.country.ilike(f"%{q.country.strip()}%"))
     if q.city:
         stmt = stmt.where(Site.city.ilike(f"%{q.city.strip()}%"))
-    equipment = [e.strip() for e in q.required_equipment or [] if e.strip()]
-    total_sites = None
-    if equipment:
-        lowered = [e.lower() for e in equipment]
-        all_sites = list(db.scalars(stmt))
-        total_sites = len(all_sites)
-        sites = [x for x in all_sites if set(lowered) <= {e.lower() for e in x.equipment or []}]
-    else:
-        sites = list(db.scalars(stmt))
-    excluded = {"equipment": (total_sites - len(sites)) if total_sites is not None else 0}
+    all_sites = [NS(id=r[0], name=r[1], city=r[2], equipment=r[3] or [], employer=NS(id=r[4], name=r[5], kind=r[6], city=r[7]))
+                 for r in db.execute(stmt)]
+    wanted_eq = {e.strip().lower() for e in q.required_equipment or [] if e.strip()}
+    sites = [x for x in all_sites if wanted_eq <= {e.lower() for e in x.equipment}]
+    excluded = {"equipment": len(all_sites) - len(sites)}
     excluded.update({k: 0 for k in EXCLUSIONS})
     site_by_id = {x.id: x for x in sites}
     site_ids = list(site_by_id)
@@ -80,39 +72,54 @@ def search_sites(db: Session, q, today: date | None = None) -> dict:
         return _response(q, weights, [], excluded)
 
     # ---------------------------------------------------------- 2. active staff + people
-    staff_rows = [r[0] for r in _in(db, lambda ch: select(SiteStaff).options(joinedload(SiteStaff.person)).where(
-        SiteStaff.site_id.in_(ch), SiteStaff.start_date <= today,
-        or_(SiteStaff.end_date.is_(None), SiteStaff.end_date >= today)), site_ids)]
-    staff_by_site: dict[int, list[SiteStaff]] = defaultdict(list)
+    staff_rows = []
+    people: dict[int, NS] = {}
+    for r in db.execute(select(
+            SiteStaff.site_id, SiteStaff.person_id, SiteStaff.role, SiteStaff.start_date, SiteStaff.research_fte, SiteStaff.is_backup,
+            Person.first_name, Person.last_name, Person.title, Person.specialty, Person.data_source, Person.availability_status,
+            Person.availability_updated_at, Person.languages)
+            .join(Person, SiteStaff.person_id == Person.id)
+            .where(_any(SiteStaff.site_id, site_ids), SiteStaff.start_date <= today,
+                   or_(SiteStaff.end_date.is_(None), SiteStaff.end_date >= today))):
+        person = people.get(r.person_id) or NS(
+            id=r.person_id, first_name=r.first_name, last_name=r.last_name, title=r.title, specialty=r.specialty,
+            data_source=r.data_source, availability_status=r.availability_status,
+            availability_updated_at=r.availability_updated_at, languages=r.languages or [])
+        people[r.person_id] = person
+        staff_rows.append(NS(site_id=r.site_id, person_id=r.person_id, role=r.role, start_date=r.start_date,
+                             research_fte=r.research_fte, is_backup=r.is_backup, person=person))
+    staff_by_site: dict[int, list] = defaultdict(list)
     for r in staff_rows:
         staff_by_site[r.site_id].append(r)
     person_ids = {r.person_id for r in staff_rows}
     pi_ids = {r.person_id for r in staff_rows if r.role == "PI"}
 
     gcp: dict[int, list] = defaultdict(list)
-    for (qual,) in _in(db, lambda ch: select(Qualification).where(Qualification.person_id.in_(ch), Qualification.type == "GCP"), person_ids):
+    for qual in db.execute(select(Qualification.person_id, Qualification.type, Qualification.expires_on)
+                           .where(_any(Qualification.person_id, person_ids), Qualification.type == "GCP")):
         gcp[qual.person_id].append(qual)
 
     person_flags: dict[int, list] = defaultdict(list)
     site_flags: dict[int, list] = defaultdict(list)
-    for (f,) in _in(db, lambda ch: select(ComplianceFlag).where(ComplianceFlag.person_id.in_(ch)), person_ids):
+    flag_cols = (ComplianceFlag.person_id, ComplianceFlag.site_id, ComplianceFlag.type, ComplianceFlag.resolved_on)
+    for f in db.execute(select(*flag_cols).where(or_(_any(ComplianceFlag.person_id, person_ids), _any(ComplianceFlag.site_id, site_ids)))):
         if is_active_flag(f, today):
-            person_flags[f.person_id].append(f)
-    for (f,) in _in(db, lambda ch: select(ComplianceFlag).where(ComplianceFlag.site_id.in_(ch)), site_ids):
-        if is_active_flag(f, today):
-            site_flags[f.site_id].append(f)
+            if f.person_id in person_ids:
+                person_flags[f.person_id].append(f)
+            if f.site_id in site_by_id:
+                site_flags[f.site_id].append(f)
 
     # PI experience: declared (person_indication) and from studies (study_role)
     pi_ind: dict[int, list[tuple[int, int | None]]] = defaultdict(list)
-    for pid, iid, years in _in(db, lambda ch: select(PersonIndication.person_id, PersonIndication.indication_id, PersonIndication.years)
-                               .where(PersonIndication.person_id.in_(ch)), pi_ids):
+    for pid, iid, years in db.execute(select(PersonIndication.person_id, PersonIndication.indication_id, PersonIndication.years)
+                                      .where(_any(PersonIndication.person_id, pi_ids))):
         if iid in area:
             pi_ind[pid].append((iid, years))
     pi_studies: dict[int, dict[int, tuple]] = defaultdict(dict)  # person -> study_id -> (indication, phase, active)
-    for pid, sid, iid, phase, status, end in _in(db, lambda ch: select(
+    for pid, sid, iid, phase, status, end in db.execute(select(
             StudyRole.person_id, Study.id, Study.indication_id, Study.phase, StudySite.status, StudyRole.end_date)
             .join(StudySite, StudyRole.study_site_id == StudySite.id).join(Study, StudySite.study_id == Study.id)
-            .where(StudyRole.person_id.in_(ch)), pi_ids):
+            .where(_any(StudyRole.person_id, pi_ids))):
         active = status in ACTIVE and (end is None or end >= today)
         prev = pi_studies[pid].get(sid)
         pi_studies[pid][sid] = (iid, phase, active or (prev[2] if prev else False))
@@ -122,8 +129,13 @@ def search_sites(db: Session, q, today: date | None = None) -> dict:
     public_area: dict[int, set] = defaultdict(set)
     competing: dict[int, set] = defaultdict(set)
     ss_site: dict[int, int] = {}
-    for ss, iid in _in(db, lambda ch: select(StudySite, Study.indication_id).join(Study, StudySite.study_id == Study.id)
-                       .where(StudySite.site_id.in_(ch)), site_ids):
+    ss_cols = [StudySite.id, StudySite.study_id, StudySite.site_id, StudySite.organization_id, StudySite.status,
+               StudySite.randomized, StudySite.target_enrollment, StudySite.discontinued, StudySite.major_deviations,
+               StudySite.selected_on, StudySite.activated_on, StudySite.first_patient_on, StudySite.feasibility_sent_on,
+               StudySite.feasibility_returned_on, StudySite.avg_query_response_days]
+    for ss in db.execute(select(*ss_cols, Study.indication_id).join(Study, StudySite.study_id == Study.id)
+                         .where(_any(StudySite.site_id, site_ids))):
+        iid = ss.indication_id
         ss_site[ss.id] = ss.site_id
         in_area = iid in area
         if ss.organization_id is None:
@@ -141,7 +153,8 @@ def search_sites(db: Session, q, today: date | None = None) -> dict:
 
     site_ratings: dict[int, list] = defaultdict(list)
     person_ratings: dict[int, list] = defaultdict(list)
-    for (r,) in _in(db, lambda ch: select(Rating).where(Rating.study_site_id.in_(ch)), ss_site):
+    for r in db.execute(select(Rating.id, Rating.study_site_id, Rating.person_id, Rating.dimension, Rating.score, Rating.replaces_id)
+                        .where(_any(Rating.study_site_id, ss_site))):
         if r.person_id is None:
             site_ratings[ss_site[r.study_site_id]].append(r)
         else:
@@ -149,8 +162,8 @@ def search_sites(db: Session, q, today: date | None = None) -> dict:
 
     # patients per year: max per (site, indication) over shared + own rows, then summed
     patients: dict[int, dict[int, int]] = defaultdict(dict)
-    for sid, iid, n in _in(db, lambda ch: select(SiteIndication.site_id, SiteIndication.indication_id, SiteIndication.patients_per_year)
-                           .where(SiteIndication.site_id.in_(ch)), site_ids):
+    for sid, iid, n in db.execute(select(SiteIndication.site_id, SiteIndication.indication_id, SiteIndication.patients_per_year)
+                                  .where(_any(SiteIndication.site_id, site_ids))):
         if iid in area and n is not None:
             patients[sid][iid] = max(n, patients[sid].get(iid, 0))
 
@@ -158,8 +171,8 @@ def search_sites(db: Session, q, today: date | None = None) -> dict:
     wanted_skills = {x.strip().lower() for x in q.required_skills or [] if x.strip()}
     staff_skills: dict[int, set[str]] = defaultdict(set)
     if wanted_skills:
-        for pid, name in _in(db, lambda ch: select(PersonSkill.person_id, func.lower(Skill.name)).join(Skill)
-                             .where(PersonSkill.person_id.in_(ch), func.lower(Skill.name).in_(wanted_skills)), person_ids):
+        for pid, name in db.execute(select(PersonSkill.person_id, func.lower(Skill.name)).join(Skill)
+                                    .where(_any(PersonSkill.person_id, person_ids), func.lower(Skill.name).in_(wanted_skills))):
             staff_skills[pid].add(name)
     languages = [x.strip().lower() for x in q.languages or [] if x.strip()]
 
@@ -238,7 +251,7 @@ def _candidate(q, pi_row, staff, area_studies, studies, declared, family, sid, p
     )
 
 
-def _person_name(p: Person) -> str:
+def _person_name(p) -> str:
     return " ".join(x for x in (p.title, p.first_name, p.last_name) if x)
 
 
