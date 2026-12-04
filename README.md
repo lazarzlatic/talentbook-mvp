@@ -9,8 +9,8 @@ Requirements: `CRO/04-pretraga-osoblja-zahtevi.md` in the "Talent Book" project.
 |---|---|---|
 | 1. Foundation | Alembic, login and per-CRO visibility (FR-13), MKB-10 and therapeutic areas (FR-01), sites (FR-02), staff (FR-03), qualifications and availability (FR-04) | ✅ |
 | 2. Data | public data import (FR-14), studies (FR-05), ratings (FR-06), compliance (FR-07), demo data (FR-12) | ✅ |
-| 3. Search | "Find a team" (FR-08), search by role (FR-09), screens (FR-11) | next |
-| 4. Wrap-up | shortlist and CSV (FR-10), NFR-02, NFR-06 | |
+| 3. Search | "Find a team" (FR-08), search by role (FR-09), screens (FR-11) | ✅ |
+| 4. Wrap-up | shortlist and CSV (FR-10), NFR-02, NFR-06 | next |
 
 ## Running it
 
@@ -150,7 +150,39 @@ Snapshots are in `backend/data/public/` (see the README there). The build enviro
   - the average is shown only from 3 ratings up;
   - a rating is never changed or deleted: a correction (`replaces_id`) is a new row that replaces the old one in the average;
   - public records have no ratings.
-- **Compliance:** an active `DEBARMENT` marks the person as excluded (`debarred`), which the FR-08 search applies in iteration 3. Other findings are a badge.
+- **Compliance:** an active `DEBARMENT` marks the person as excluded (`debarred`), which removes the person from the FR-08 search. Other findings are a badge.
+
+## Find a team (FR-08, FR-11)
+
+Page **"Nađi tim"** (start page), API `POST /api/search/sites`. Try it with alfa.admin1 and `C34` or `C50`.
+
+- **Input:** indication (required, MKB-10), phase, city, country, patients per site, required roles (default PI + CRC), required equipment, team skills, PI language, weights.
+- **Hard filters**, a site is left out when:
+  - it has no active PI;
+  - the PI has no experience in the indication or its therapeutic area (from a study role or a declared indication);
+  - the PI has no valid GCP, or has an active `DEBARMENT`;
+  - the PI takes no new studies (`NOT_AVAILABLE`);
+  - it lacks any of the required equipment.
+  The response says how many sites each filter removed.
+- **Score 0–100** in `app/scoring.py`: pure functions, no database, unit tests in `tests/test_scoring.py` (100% coverage: `pytest tests/test_scoring.py --cov=app.scoring`).
+
+  | Part | Default weight | Based on |
+  |---|---|---|
+  | Patients | 30 | patients per year for the indication (other indications of the area count 30%), log scale against 10× the patients needed |
+  | PI experience | 20 | PI studies in the indication, area and phase, declared years, public studies at the site |
+  | Performance | 20 | enrollment vs. plan, retention, major deviations (own CRO history; same indication counts double) |
+  | Capacity and stability | 10 | PI active studies, competing studies, availability, research FTE, CRC tenure, backups |
+  | Fast start | 10 | days to activation, to first patient, feasibility response time |
+  | Cooperation | 10 | rating averages (3+ ratings), query response time |
+
+  A part without data is not zero: it is left out, the other weights are scaled up, and the result lists it in `missing_parts`. The weights can be changed per search (slider panel).
+- **Result card:** site, institution, PI (specialty, studies in indication/area, active studies), team by role with tenure and backups, score (click for the breakdown), badges: GCP valid/expiring, missing role, compliance finding, competing studies, new site, availability, language, skills.
+- A site with several PIs is shown with the PI that gives the best score.
+- `GET /api/search/options` lists the equipment values for the form.
+
+## Search by role (FR-09)
+
+Page **"Ljudi"**, `GET /api/people` with the old filters plus `role`, `city` (city of the site), `therapeutic_area_id`, `indication_id`, `gcp_valid`, `available_only`, `min_tenure_months`. Each result shows the current site and role, areas, GCP status and availability.
 
 ## Demo data (FR-12)
 

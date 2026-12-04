@@ -13,6 +13,7 @@ import { Loading } from './components/common'
 import PersonFormDialog from './components/PersonFormDialog'
 import EmployerPage from './pages/EmployerPage'
 import EmployersPage from './pages/EmployersPage'
+import FindTeamPage from './pages/FindTeamPage'
 import LoginPage from './pages/LoginPage'
 import PersonPage from './pages/PersonPage'
 import SearchPage from './pages/SearchPage'
@@ -25,7 +26,8 @@ import StudyPage from './pages/StudyPage'
 import StudySitePage from './pages/StudySitePage'
 
 const nav = [
-  { to: '/', label: 'Ljudi' },
+  { to: '/', label: 'Nađi tim' },
+  { to: '/people', label: 'Ljudi' },
   { to: '/sites', label: 'Centri' },
   { to: '/studies', label: 'Studije' },
   { to: '/employers', label: 'Ustanove' },
@@ -102,7 +104,8 @@ export default function App() {
       </AppBar>
       <Container maxWidth="lg" sx={{ py: 3, flex: 1 }} key={version}>
         <Routes>
-          <Route path="/" element={<SearchPage />} />
+          <Route path="/" element={<FindTeamPage />} />
+          <Route path="/people" element={<SearchPage />} />
           <Route path="/people/:id" element={<PersonPage />} />
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SitePage />} />

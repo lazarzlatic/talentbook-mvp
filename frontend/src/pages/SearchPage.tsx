@@ -1,5 +1,5 @@
 import {
-  Autocomplete, Box, Button, Card, CardActionArea, Checkbox, FormControlLabel, InputAdornment, Pagination,
+  Autocomplete, Box, Button, Card, CardActionArea, Checkbox, Chip, Divider, FormControlLabel, InputAdornment, MenuItem, Pagination,
   Paper, Slider, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material'
 import BusinessIcon from '@mui/icons-material/BusinessOutlined'
@@ -9,9 +9,11 @@ import WorkHistoryIcon from '@mui/icons-material/WorkHistoryOutlined'
 import { useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import {
-  api, formatMonths, LEVELS, personName, type EmployerListItem, type School, type SearchParams, type SearchResult, type SkillListItem,
+  api, formatMonths, LEVELS, personName, ROLE_LABEL, ROLES, type Area, type EmployerListItem, type Indication, type Role, type School,
+  type SearchParams, type SearchResult, type SkillListItem,
 } from '../api'
-import { DemoBadge, ErrorBox, Loading, PersonAvatar, SkillChip } from '../components/common'
+import { AvailabilityChip, DemoBadge, ErrorBox, GcpChip, Loading, PersonAvatar, SkillChip } from '../components/common'
+import IndicationPicker from '../components/IndicationPicker'
 
 const PAGE = 10
 
@@ -27,6 +29,13 @@ function fromUrl(sp: URLSearchParams): SearchParams {
     school_id: num('school_id'),
     min_years: num('min_years'),
     location: sp.get('location') ?? '',
+    role: (sp.get('role') as Role) ?? '',
+    city: sp.get('city') ?? '',
+    therapeutic_area_id: num('therapeutic_area_id'),
+    indication_id: num('indication_id'),
+    gcp_valid: sp.get('gcp_valid') === 'true',
+    available_only: sp.get('available_only') === 'true',
+    min_tenure_months: num('min_tenure_months'),
     limit: PAGE,
     offset: num('offset') ?? 0,
   }
@@ -41,11 +50,14 @@ export default function SearchPage() {
   const [skills, setSkills] = useState<SkillListItem[]>([])
   const [employers, setEmployers] = useState<EmployerListItem[]>([])
   const [schools, setSchools] = useState<School[]>([])
+  const [areas, setAreas] = useState<Area[]>([])
+  const [indication, setIndication] = useState<Indication | null>(null)
 
   useEffect(() => {
     api.skills().then(setSkills)
     api.employers().then(setEmployers)
     api.schools().then(setSchools)
+    api.areas().then(setAreas)
   }, [])
 
   useEffect(() => setDraft(params), [params])
@@ -69,17 +81,27 @@ export default function SearchPage() {
     if (next.school_id) qs.set('school_id', String(next.school_id))
     if (next.min_years) qs.set('min_years', String(next.min_years))
     if (next.location) qs.set('location', next.location)
+    if (next.role) qs.set('role', next.role)
+    if (next.city) qs.set('city', next.city)
+    if (next.therapeutic_area_id) qs.set('therapeutic_area_id', String(next.therapeutic_area_id))
+    if (next.indication_id) qs.set('indication_id', String(next.indication_id))
+    if (next.gcp_valid) qs.set('gcp_valid', 'true')
+    if (next.available_only) qs.set('available_only', 'true')
+    if (next.min_tenure_months) qs.set('min_tenure_months', String(next.min_tenure_months))
     if (next.offset) qs.set('offset', String(next.offset))
     setSp(qs, { replace: true })
   }
 
   // debounce free-text fields
   useEffect(() => {
-    if (draft.q === params.q && draft.location === params.location && draft.min_years === params.min_years) return
-    const t = setTimeout(() => apply({ q: draft.q, location: draft.location, min_years: draft.min_years }), 350)
+    if (draft.q === params.q && draft.location === params.location && draft.min_years === params.min_years
+      && draft.city === params.city && draft.min_tenure_months === params.min_tenure_months) return
+    const t = setTimeout(() => apply({
+      q: draft.q, location: draft.location, min_years: draft.min_years, city: draft.city, min_tenure_months: draft.min_tenure_months,
+    }), 350)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.q, draft.location, draft.min_years])
+  }, [draft.q, draft.location, draft.min_years, draft.city, draft.min_tenure_months])
 
   const skillNames = skills.map((s) => s.name)
   const skillCount = Object.fromEntries(skills.map((s) => [s.name, s.people_count]))
@@ -91,6 +113,45 @@ export default function SearchPage() {
       <Paper variant="outlined" sx={{ p: 2.5, position: { md: 'sticky' }, top: { md: 88 } }}>
         <Stack spacing={2.5}>
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Pretraga ljudi</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: '4px !important' }}>
+            Po ulozi, za zamenu u timu: npr. iskusan CRC u Beogradu, onkologija, Medidata Rave.
+          </Typography>
+          <Stack direction="row" spacing={1.5}>
+            <TextField select label="Uloga u centru" value={params.role} sx={{ minWidth: 140 }}
+              onChange={(e) => apply({ role: e.target.value as Role | '' })}>
+              <MenuItem value="">Bilo koja</MenuItem>
+              {ROLES.map((r) => <MenuItem key={r} value={r}>{ROLE_LABEL[r]}</MenuItem>)}
+            </TextField>
+            <TextField label="Grad centra" value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} fullWidth />
+          </Stack>
+          <TextField select label="Terapijska oblast" value={params.therapeutic_area_id ?? ''}
+            onChange={(e) => apply({ therapeutic_area_id: e.target.value === '' ? null : Number(e.target.value) })}>
+            <MenuItem value="">Bilo koja</MenuItem>
+            {areas.map((a) => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+          </TextField>
+          <IndicationPicker
+            value={indication && indication.id === params.indication_id ? indication : null}
+            onChange={(v) => { setIndication(v); apply({ indication_id: v?.id ?? null }) }}
+          />
+          {params.indication_id && !(indication && indication.id === params.indication_id) && (
+            <Chip size="small" label="Filter po indikaciji je uključen" onDelete={() => apply({ indication_id: null })} />
+          )}
+          <TextField
+            label="Min. meseci u trenutnoj ulozi" type="number" value={draft.min_tenure_months ?? ''}
+            onChange={(e) => setDraft({ ...draft, min_tenure_months: e.target.value ? Number(e.target.value) : null })}
+            slotProps={{ htmlInput: { min: 0 } }}
+          />
+          <Box>
+            <FormControlLabel
+              control={<Checkbox size="small" checked={params.gcp_valid} onChange={(e) => apply({ gcp_valid: e.target.checked })} />}
+              label={<Typography variant="body2">Samo sa važećim GCP-om</Typography>}
+            />
+            <FormControlLabel
+              control={<Checkbox size="small" checked={params.available_only} onChange={(e) => apply({ available_only: e.target.checked })} />}
+              label={<Typography variant="body2">Samo dostupni za nove studije</Typography>}
+            />
+          </Box>
+          <Divider />
           <Autocomplete
             multiple
             options={skillNames}
@@ -182,6 +243,19 @@ export default function SearchPage() {
                         </Stack>
                         {p.specialty && <Typography variant="body2">{p.specialty}</Typography>}
                         {p.headline && <Typography color="text.secondary" variant="body2">{p.headline}</Typography>}
+                        {(p.current_roles.length > 0 || p.areas.length > 0) && (
+                          <Stack direction="row" sx={{ mt: 0.75, flexWrap: 'wrap', gap: 0.75 }}>
+                            {p.current_roles.map((r) => (
+                              <Chip key={`${r.site_id}-${r.role}`} size="small" color="primary" variant="outlined" sx={{ maxWidth: '100%', height: 22 }}
+                                label={`${ROLE_LABEL[r.role]}${r.is_backup ? ' (zamena)' : ''} · ${r.site_name}${r.city ? `, ${r.city}` : ''} · ${formatMonths(r.tenure_months)}`} />
+                            ))}
+                            {p.areas.map((a) => <Chip key={a} size="small" label={a} sx={{ height: 22 }} />)}
+                          </Stack>
+                        )}
+                        <Stack direction="row" sx={{ mt: 0.75, flexWrap: 'wrap', gap: 0.75 }}>
+                          <GcpChip valid={p.gcp_valid} expiring={p.gcp_expiring} />
+                          <AvailabilityChip status={p.availability} unconfirmed={p.availability_unconfirmed} />
+                        </Stack>
                         <Stack direction="row" spacing={2} sx={{ mt: 0.5, color: 'text.secondary', flexWrap: 'wrap' }}>
                           {p.current_employer && (
                             <Meta icon={<BusinessIcon fontSize="inherit" />}>{p.current_title}, {p.current_employer}</Meta>

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .db import settings
-from .routers import auth_admin, catalogs, people, sites, studies
+from .routers import auth_admin, catalogs, people, search, sites, studies
 
 app = FastAPI(
     title="TalentBook API",
@@ -27,5 +27,5 @@ def health():
     return {"status": "ok"}
 
 
-for r in (auth_admin.router, catalogs.router, sites.router, people.router, studies.router):
+for r in (auth_admin.router, catalogs.router, sites.router, people.router, studies.router, search.router):
     app.include_router(r)

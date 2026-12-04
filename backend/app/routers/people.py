@@ -13,6 +13,7 @@ from ..db import get_db
 from ..models import (
     Education,
     Employment,
+    Indication,
     Person,
     PersonIndication,
     PersonSkill,
@@ -20,6 +21,9 @@ from ..models import (
     Site,
     SiteStaff,
     Skill,
+    Study,
+    StudyRole,
+    StudySite,
 )
 from ..services import (
     availability_unconfirmed,
@@ -125,6 +129,13 @@ def search_people(
     school_id: int | None = None,
     min_years: Annotated[float | None, Query(ge=0)] = None,
     location: str | None = None,
+    role: Annotated[Literal["PI", "SUB_I", "CRC", "STUDY_NURSE", "PHARMACIST"] | None, Query(description="FR-09: active role at a site")] = None,
+    city: Annotated[str | None, Query(description="FR-09: city of the site where the person currently works")] = None,
+    therapeutic_area_id: Annotated[int | None, Query(description="FR-09: declared indication or study in this area")] = None,
+    indication_id: Annotated[int | None, Query(description="FR-09: declared indication or study with this indication")] = None,
+    gcp_valid: Annotated[bool | None, Query(description="FR-09: true = only people with a valid GCP certificate")] = None,
+    available_only: Annotated[bool, Query(description="FR-09: only AVAILABLE or LIMITED people")] = False,
+    min_tenure_months: Annotated[int | None, Query(ge=0, description="FR-09: months in the current site role (with `role`: in that role)")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
@@ -173,6 +184,35 @@ def search_people(
     if min_years is not None:
         stmt = stmt.where(exp_days >= min_years * 365.25)
 
+    # FR-09: role search (replacements)
+    today = date.today()
+    if role or city or min_tenure_months is not None:
+        cond = [SiteStaff.person_id == Person.id, SiteStaff.start_date <= today,
+                or_(SiteStaff.end_date.is_(None), SiteStaff.end_date >= today)]
+        if role:
+            cond.append(SiteStaff.role == role)
+        if min_tenure_months:
+            cond.append(SiteStaff.start_date <= _months_ago(today, min_tenure_months))
+        if city:
+            cond += [Site.id == SiteStaff.site_id, Site.city.ilike(f"%{city.strip()}%")]
+        stmt = stmt.where(exists().where(and_(*cond)))
+        tenure = (select(func.max(today - SiteStaff.start_date)).where(*cond[:4] if role else cond[:3]).scalar_subquery())
+        score = score + func.coalesce(tenure, 0) / 365.0
+    if therapeutic_area_id or indication_id:
+        if indication_id:
+            ind_ids = select(Indication.id).where(Indication.id == indication_id)
+        else:
+            ind_ids = select(Indication.id).where(Indication.therapeutic_area_id == therapeutic_area_id)
+        declared = exists().where(PersonIndication.person_id == Person.id, PersonIndication.indication_id.in_(ind_ids))
+        on_study = exists().where(StudyRole.person_id == Person.id, StudyRole.study_site_id == StudySite.id,
+                                  StudySite.study_id == Study.id, Study.indication_id.in_(ind_ids))
+        stmt = stmt.where(or_(declared, on_study))
+    if gcp_valid is not None:
+        has_gcp = exists().where(Qualification.person_id == Person.id, Qualification.type == "GCP", Qualification.expires_on >= today)
+        stmt = stmt.where(has_gcp if gcp_valid else ~has_gcp)
+    if available_only:
+        stmt = stmt.where(Person.availability_status.in_(["AVAILABLE", "LIMITED"]))
+
     stmt = stmt.add_columns(score.label("score"))
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.execute(stmt.order_by(desc("score"), Person.last_name, Person.id).limit(limit).offset(offset)).all()
@@ -183,6 +223,9 @@ def search_people(
             select(Person).where(Person.id.in_(ids)).options(
                 selectinload(Person.employments).selectinload(Employment.employer),
                 selectinload(Person.skills).selectinload(PersonSkill.skill),
+                selectinload(Person.qualifications),
+                selectinload(Person.site_roles).selectinload(SiteStaff.site),
+                selectinload(Person.indications).selectinload(PersonIndication.indication).selectinload(Indication.therapeutic_area),
             )
         )
     }
@@ -202,9 +245,28 @@ def search_people(
                 matched_skills=[s.MatchedSkill(name=k.skill.name, level=k.level) for k in ranked if k.skill_id in wanted_ids],
                 top_skills=[s.MatchedSkill(name=k.skill.name, level=k.level) for k in ranked[:6]],
                 score=round(float(r.score), 2),
+                **_role_fields(x, today),
             )
         )
     return s.SearchResult(total=total, items=items)
+
+
+def _months_ago(d: date, months: int) -> date:
+    y, m = divmod(d.year * 12 + d.month - 1 - months, 12)
+    return date(y, m + 1, min(d.day, 28))
+
+
+def _role_fields(x: Person, today: date) -> dict:
+    """FR-09: current site and role, areas, GCP status and availability on each result."""
+    current = sorted((r for r in x.site_roles if r.start_date <= today and (r.end_date is None or r.end_date >= today)),
+                     key=lambda r: r.start_date)
+    areas = sorted({i.indication.therapeutic_area.name for i in x.indications if i.indication.therapeutic_area})
+    return dict(
+        current_roles=[s.CurrentRole(site_id=r.site_id, site_name=r.site.name, city=r.site.city, role=r.role,
+                                     is_backup=r.is_backup, tenure_months=months_between(r.start_date, today)) for r in current],
+        areas=areas, gcp_valid=gcp_valid(x.qualifications, today), gcp_expiring=gcp_expiring(x.qualifications, today),
+        availability=x.availability_status, availability_unconfirmed=availability_unconfirmed(x.availability_updated_at, today),
+    )
 
 
 # ---------------------------------------------------------------- person CRUD

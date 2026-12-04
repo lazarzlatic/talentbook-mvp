@@ -93,13 +93,38 @@ export interface PersonSearchItem extends Owned {
   id: number; first_name: string; last_name: string; title: string | null; specialty: string | null; headline: string | null
   location: string | null; current_title: string | null; current_employer: string | null; total_experience_months: number
   matched_skills: MatchedSkill[]; top_skills: MatchedSkill[]; score: number
+  current_roles: { site_id: number; site_name: string; city: string | null; role: Role; is_backup: boolean; tenure_months: number }[]
+  areas: string[]; gcp_valid: boolean; gcp_expiring: boolean; availability: string | null; availability_unconfirmed: boolean
 }
 export interface SearchResult { total: number; items: PersonSearchItem[] }
 export interface SearchParams {
   skills: string[]; mode: 'all' | 'any'; min_level: number; q: string
   employer_id: number | null; current_only: boolean; school_id: number | null
   min_years: number | null; location: string; limit: number; offset: number
+  role: Role | ''; city: string; therapeutic_area_id: number | null; indication_id: number | null
+  gcp_valid: boolean; available_only: boolean; min_tenure_months: number | null
 }
+
+// ---------------------------------------------------------------- FR-08 "Nađi tim"
+export type WeightKey = 'patients' | 'experience' | 'performance' | 'capacity' | 'startup' | 'cooperation'
+export interface SiteSearchInput {
+  indication_id: number; phase: string | null; country: string | null; city: string | null; patients_needed: number | null
+  required_roles: Role[]; required_equipment: string[]; required_skills: string[]; languages: string[]
+  weights: Record<WeightKey, number>; limit: number; offset: number
+}
+export interface ScorePart { key: WeightKey; label: string; weight: number; score: number | null; has_data: boolean; points: number | null; detail: string }
+export interface SearchBadge { code: string; label: string; tone: 'success' | 'warning' | 'error' | 'info' | 'default' }
+export interface SiteSearchItem {
+  site: SiteRef; employer: EmployerRef
+  pi: { id: number; name: string; specialty: string | null; data_source: string; studies_in_indication: number; studies_in_area: number
+    active_studies: number; availability: string | null; gcp_valid: boolean; gcp_expiring: boolean }
+  team: { role: Role; person_id: number; name: string; is_backup: boolean; tenure_months: number; gcp_valid: boolean; data_source: string }[]
+  patients_per_year: number | null; score: number; parts: ScorePart[]; missing_parts: WeightKey[]; missing_roles: Role[]; badges: SearchBadge[]
+}
+export interface SiteSearchResult {
+  total: number; weights: Record<WeightKey, number>; excluded: { code: string; label: string; count: number }[]; items: SiteSearchItem[]
+}
+export interface SearchOptions { equipment: string[]; weights: Record<WeightKey, number>; weight_labels: Record<WeightKey, string> }
 
 // ---------------------------------------------------------------- session (token + APP_ADMIN organization filter)
 const TOKEN_KEY = 'tb.token'
@@ -195,6 +220,9 @@ export const api = {
   employer: (id: number) => request<EmployerDetail>('GET', `/api/employers/${id}`),
   schools: () => request<School[]>('GET', '/api/schools'),
   skills: () => request<SkillListItem[]>('GET', '/api/skills'),
+
+  searchSites: (b: SiteSearchInput) => request<SiteSearchResult>('POST', '/api/search/sites', b),
+  searchOptions: () => request<SearchOptions>('GET', '/api/search/options'),
 }
 
 export function formatMonths(m: number): string {

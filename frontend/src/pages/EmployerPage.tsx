@@ -32,7 +32,7 @@ export default function EmployerPage() {
               `${current} trenutno zaposlenih`].filter(Boolean).join(' · ')}
           </Typography>
         </Box>
-        <Button variant="outlined" component={RouterLink} to={`/?employer_id=${e.id}&current_only=true`}>Pretraži zaposlene</Button>
+        <Button variant="outlined" component={RouterLink} to={`/people?employer_id=${e.id}&current_only=true`}>Pretraži zaposlene</Button>
       </Stack>
 
       {e.sites.length > 0 && (
