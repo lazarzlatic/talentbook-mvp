@@ -54,6 +54,19 @@ docker compose exec -e SKIP_LOAD_TEST=1 api pytest -q      # same, without the 1
 docker compose down -v                                     # stop and delete the database
 ```
 
+### Browser smoke test (NFR-08)
+
+Checks the main screens in Chromium at 1280 px and 360 px (no horizontal scroll, no console errors), runs "Nađi tim", the score breakdown, a shortlist with CSV export and the search by role. Needs the app running and Node.js on your computer:
+
+```bash
+cd frontend
+npm install
+npx playwright install chromium          # once
+E2E_PASSWORD=<SEED_PASSWORD> npm run e2e  # screenshots in frontend/e2e/out/
+```
+
+It creates one shortlist named "E2E …" at Demo CRO Alfa each time it runs.
+
 ### Local development without Docker for the code
 
 ```bash
@@ -155,7 +168,7 @@ Snapshots are in `backend/data/public/` (see the README there). The build enviro
 
 ## Find a team (FR-08, FR-11)
 
-Page **"Nađi tim"** (start page), API `POST /api/search/sites`. Try it with alfa.admin1 and `C34` or `C50`.
+Page **"Nađi tim"** (start page), API `POST /api/search/sites`. Try it with alfa.admin1 and `C34` or `C50`. Each demo CRO has only 14 sites, so most indications return 0–7 sites; oncology (C-codes) returns the most.
 
 - **Input:** indication (required, MKB-10), phase, city, country, patients per site, required roles (default PI + CRC), required equipment, team skills, PI language, weights.
 - **Hard filters**, a site is left out when:

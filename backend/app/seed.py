@@ -197,6 +197,10 @@ class Demo:
             self.site_codes[site.id] = [c for c in codes if c in self.inds] or ["I10"]
         return self.site_codes[site.id]
 
+    def expertise_for(self, site: Site) -> list[str]:
+        """Indications the clinic's doctors work with: its public-study indications plus the usual ones for its specialty."""
+        return list(dict.fromkeys(c for c in [*self.codes_for(site), *self.profile(site)[1]] if c in self.inds))
+
     # -------------------------------------------------- people
     def _name(self) -> tuple[str, str]:
         while True:
@@ -248,8 +252,8 @@ class Demo:
             self.db.add(Qualification(person_id=p.id, type="LICENSE", name="Licenca Lekarske komore Srbije",
                                       issued_on=today - timedelta(days=rnd.randint(800, 4000)), expires_on=today + timedelta(days=rnd.randint(300, 2000)),
                                       issuer="Lekarska komora Srbije", organization_id=org.id, data_source=DEMO, created_by=user.id))
-            codes = self.codes_for(site)
-            for code in rnd.sample(codes, k=min(len(codes), rnd.randint(1, 3))):
+            codes = self.expertise_for(site)
+            for code in rnd.sample(codes, k=min(len(codes), rnd.randint(2, 4))):
                 self.db.add(PersonIndication(person_id=p.id, indication_id=self.inds[code].id, years=rnd.randint(2, 20),
                                              organization_id=org.id, data_source=DEMO, created_by=user.id))
         if role == "STUDY_NURSE" and rnd.random() < 0.7:
@@ -264,7 +268,7 @@ class Demo:
 
     def team(self, org, user, site: Site, *, crc=True, pi_kw=None) -> dict[str, list[Person]]:
         rnd = self.rnd
-        for code in self.codes_for(site):
+        for code in self.expertise_for(site):
             self.db.add(SiteIndication(site_id=site.id, indication_id=self.inds[code].id, organization_id=org.id, data_source=DEMO,
                                        created_by=user.id, patients_per_year=rnd.choice([15, 30, 50, 80, 120, 200, 350]),
                                        source=rnd.choice(["SELF_REPORTED", "SELF_REPORTED", "VERIFIED"])))
