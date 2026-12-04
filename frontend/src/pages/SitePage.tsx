@@ -5,11 +5,12 @@ import {
 import AddIcon from '@mui/icons-material/Add'
 import EditIcon from '@mui/icons-material/EditOutlined'
 import { useCallback, useEffect, useState } from 'react'
-import { Link as RouterLink, useParams } from 'react-router-dom'
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { ROLE_LABEL, api, formatMonths, formatPeriod, personName, type SiteProfile, type Staff } from '../api'
 import { useAuth, useCanEdit } from '../auth'
 import { DemoBadge, ErrorBox, GcpChip, Loading, OwnerBadge, RoleChip } from '../components/common'
 import { SiteFormDialog, SiteIndicationsDialog, StaffDialog } from '../components/SiteDialogs'
+import { ComplianceDialog, ComplianceList, RatingSummary, SourceBadge, StatusChip, StudyMeta } from '../components/StudyBits'
 
 type Modal = { kind: 'site' } | { kind: 'indications' } | { kind: 'staff'; item?: Staff }
 
@@ -18,6 +19,9 @@ export default function SitePage() {
   const [site, setSite] = useState<SiteProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [modal, setModal] = useState<Modal | null>(null)
+  const [flagOpen, setFlagOpen] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const navigate = useNavigate()
   const canEdit = useCanEdit()
   const { me, orgFilter } = useAuth()
   // whose rows the current user writes: CRO_ADMIN -> own CRO; APP_ADMIN -> selected org or shared (null)
@@ -118,11 +122,55 @@ export default function SitePage() {
 
       <Card>
         <CardContent>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>Studije</Typography>
-          <Typography color="text.secondary">Studije i metrike učinka stižu u iteraciji 2.</Typography>
+          <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>Studije u centru</Typography>
+          {site.experience.length > 0 && (
+            <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75, mb: 1.5 }}>
+              {site.experience.map((e) => (
+                <Tooltip key={e.area ?? '-'} title={`${e.public_studies} javnih (ALIMS, ClinicalTrials.gov) · ${e.own_studies} vaših`}>
+                  <Chip size="small" variant="outlined" label={`${e.area ?? 'Nemapirano'}: ${e.public_studies + e.own_studies}`} />
+                </Tooltip>
+              ))}
+            </Stack>
+          )}
+          {site.studies.length === 0 ? <Typography color="text.secondary">Centar nema istoriju studija.</Typography> : (
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Studija</TableCell><TableCell>Status</TableCell>
+                  <TableCell align="right">Uključeno / plan</TableCell><TableCell align="right">Dana do aktivacije</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {site.studies.slice(0, showAll ? undefined : 15).map((x) => (
+                    <TableRow key={x.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/study-sites/${x.id}`)}>
+                      <TableCell>
+                        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.25 }}><SourceBadge study={x.study} /></Stack>
+                        <Typography variant="body2" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{x.study.title}</Typography>
+                        <StudyMeta study={x.study} />
+                      </TableCell>
+                      <TableCell><StatusChip status={x.status} source={x.data_source} /></TableCell>
+                      <TableCell align="right">{x.randomized != null ? `${x.randomized} / ${x.target_enrollment ?? '?'}` : '—'}</TableCell>
+                      <TableCell align="right">{x.derived.days_to_activation ?? '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {site.studies.length > 15 && !showAll && <Button onClick={() => setShowAll(true)}>Prikaži sve ({site.studies.length})</Button>}
+            </Box>
+          )}
         </CardContent>
       </Card>
 
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(2, minmax(0,1fr))' }, gap: 2 }}>
+        <Card><CardContent>
+          <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>Saradnja sa centrom</Typography>
+          <RatingSummary summary={site.ratings} />
+        </CardContent></Card>
+        <Card><CardContent>
+          <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>Usklađenost</Typography>
+          <ComplianceList flags={site.compliance} onAdd={() => setFlagOpen(true)} />
+        </CardContent></Card>
+      </Box>
+
+      <ComplianceDialog open={flagOpen} target={{ site_id: site.id }} onClose={() => setFlagOpen(false)}
+        onSaved={() => { setFlagOpen(false); api.site(id).then(setSite) }} />
       <SiteFormDialog open={modal?.kind === 'site'} site={site} onClose={() => setModal(null)} onSaved={saved} />
       <SiteIndicationsDialog open={modal?.kind === 'indications'} site={site} editableOrg={editableOrg} onClose={() => setModal(null)} onSaved={saved} />
       <StaffDialog open={modal?.kind === 'staff'} siteId={site.id} staff={modal?.kind === 'staff' ? modal.item : undefined}

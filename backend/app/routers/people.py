@@ -62,6 +62,9 @@ def _writable_person(db: Session, p: Principal, person_id: int) -> Person:
 
 
 def _profile(db: Session, p: Person) -> s.PersonProfile:
+    from ..tenancy import get_principal
+    from .studies import person_extras
+
     exp = experience_months(db, [p.id])
     roles = sorted(p.site_roles, key=lambda r: (r.end_date is None, r.end_date or date.max, r.start_date), reverse=True)
     return s.PersonProfile(
@@ -104,6 +107,7 @@ def _profile(db: Session, p: Person) -> s.PersonProfile:
         gcp_valid=gcp_valid(p.qualifications),
         gcp_expiring=gcp_expiring(p.qualifications),
         total_experience_months=exp.get(p.id, 0),
+        **person_extras(db, p.id, get_principal(db)),
     )
 
 
