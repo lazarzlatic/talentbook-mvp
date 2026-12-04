@@ -48,6 +48,7 @@ export interface Site extends Owned {
 export interface SiteListItem extends Site { current_staff: number; roles_present: Role[]; indication_count: number }
 export interface SiteProfile extends Site {
   indications: SiteIndication[]; staff_current: Staff[]; staff_past: Staff[]; missing_roles: Role[]
+  studies: SiteStudyRow[]; experience: AreaExperience[]; compliance: Compliance[]; ratings: DimensionSummary[]
 }
 export interface SiteInput {
   employer_id?: number | null; employer_name?: string | null; name: string; city: string | null; country: string | null
@@ -79,6 +80,7 @@ export interface PersonProfile extends Person {
   site_roles: SiteRole[]
   availability: { status: string | null; max_new_studies: number | null; updated_at: string | null; unconfirmed: boolean }
   gcp_valid: boolean; gcp_expiring: boolean; total_experience_months: number
+  studies: StudyParticipation[]; active_studies: number; compliance: Compliance[]; ratings: DimensionSummary[]; debarred: boolean
 }
 
 export interface EmploymentInput { employer_id?: number | null; employer_name?: string | null; title: string; start_date: string; end_date: string | null; description: string | null }
@@ -215,4 +217,86 @@ export const LEVELS = ['', 'Početnik', 'Osnovno', 'Srednje', 'Napredno', 'Ekspe
 
 export function personName(p: { first_name: string; last_name: string; title?: string | null }): string {
   return [p.title, p.first_name, p.last_name].filter(Boolean).join(' ')
+}
+
+// ---------------------------------------------------------------- iteration 2: studies, ratings, compliance
+export const STATUS_LABEL: Record<string, string> = {
+  IDENTIFIED: 'Identifikovan', FEASIBILITY: 'Feasibility', QUALIFIED: 'Kvalifikovan', SELECTED: 'Izabran', NOT_SELECTED: 'Nije izabran',
+  START_UP: 'Start-up', ACTIVATED: 'Aktiviran', ENROLLING: 'Uključuje', FOLLOW_UP: 'Praćenje', CLOSED: 'Zatvoren', HALTED: 'Obustavljen',
+}
+export const STATUSES = Object.keys(STATUS_LABEL)
+export const DIMENSION_LABEL: Record<string, string> = {
+  RESPONSIVENESS: 'Odziv', COMMUNICATION: 'Komunikacija', TIMELINESS: 'Poštovanje rokova', DATA_QUALITY: 'Kvalitet podataka',
+  PROTOCOL_ADHERENCE: 'Poštovanje protokola', COMMITMENT: 'Posvećenost',
+}
+export const COMPLIANCE_LABEL: Record<string, string> = {
+  AUDIT_FINDING: 'Nalaz audita', INSPECTION_483: 'Inspekcija (483)', WARNING_LETTER: 'Warning letter', DEBARMENT: 'Lista zabrana', OTHER: 'Ostalo',
+}
+export const SEVERITY_LABEL: Record<string, string> = { MINOR: 'manji', MAJOR: 'veći', CRITICAL: 'kritičan' }
+
+export interface Study extends Owned {
+  id: number; title: string; protocol_code: string | null; public_id: string | null; sponsor_name: string | null
+  cro_name: string | null; phase: string | null; phase_label: string | null; indication: Indication | null
+  therapeutic_area: AreaRef | null; conditions: string[]; public_status: string | null; submitted_on: string | null
+  start_date: string | null; end_date: string | null; year: number | null; is_confidential: boolean; masked: boolean
+  source_ref: string | null
+}
+export interface StudyListItem extends Study { site_count: number }
+export interface Derived {
+  enrollment_ratio: number | null; retention_rate: number | null; deviation_rate: number | null
+  days_to_activation: number | null; days_to_first_patient: number | null; feasibility_response_days: number | null
+}
+export interface StudySiteSummary extends Owned {
+  id: number; status: string; site: SiteRef; employer: EmployerRef; selected_on: string | null; activated_on: string | null
+  first_patient_on: string | null; target_enrollment: number | null; randomized: number | null; derived: Derived
+}
+export interface StudyDetail extends Study { sites: StudySiteSummary[] }
+export interface SiteStudyRow extends StudySiteSummary { study: Study }
+export interface DimensionSummary { dimension: string; average: number | null; count: number }
+export interface Rating extends Owned {
+  id: number; study_site_id: number; person_id: number | null; dimension: string; score: number; comment: string | null
+  replaces_id: number | null; created_by: number | null; created_at: string; replaced: boolean
+}
+export interface StudyRole extends Owned { id: number; person: PersonRef; role: string; start_date: string | null; end_date: string | null }
+export interface StudySiteDetail extends StudySiteSummary {
+  study: Study; feasibility_sent_on: string | null; feasibility_returned_on: string | null; last_patient_on: string | null
+  closed_on: string | null; screened: number | null; screen_failed: number | null; discontinued: number | null
+  major_deviations: number | null; avg_query_response_days: number | null; roles: StudyRole[]
+  ratings: { summary: DimensionSummary[]; items: Rating[] }; is_public: boolean
+}
+export interface Compliance extends Owned {
+  id: number; site_id: number | null; person_id: number | null; type: string; severity: string | null
+  found_on: string; resolved_on: string | null; note: string | null; active: boolean
+}
+export interface StudyParticipation { id: number; role: string; start_date: string | null; end_date: string | null; study_site_id: number; status: string; study: Study; site: SiteRef }
+export interface AreaExperience { area: string | null; public_studies: number; own_studies: number }
+export interface StudyInput {
+  title: string; protocol_code: string | null; public_id: string | null; sponsor_name: string | null; cro_name: string | null
+  phase: string | null; indication_id: number | null; submitted_on: string | null; start_date: string | null; end_date: string | null
+  is_confidential: boolean
+}
+export type StudySiteInput = Record<string, string | number | null> & { status: string; site_id?: number }
+export interface ImportRun { id: number; source: string; source_file: string | null; started_at: string; finished_at: string | null; created: number; updated: number; skipped: number; errors: Record<string, unknown>[] }
+
+export const studyApi = {
+  list: (p: Record<string, unknown>) => request<{ total: number; items: StudyListItem[] }>('GET', `/api/studies?${searchQuery(p as never)}`),
+  get: (id: number) => request<StudyDetail>('GET', `/api/studies/${id}`),
+  create: (b: StudyInput) => request<StudyDetail>('POST', '/api/studies', b),
+  update: (id: number, b: StudyInput) => request<StudyDetail>('PUT', `/api/studies/${id}`, b),
+  addSite: (id: number, b: StudySiteInput) => request<StudySiteDetail>('POST', `/api/studies/${id}/sites`, b),
+  studySite: (id: number) => request<StudySiteDetail>('GET', `/api/study-sites/${id}`),
+  updateStudySite: (id: number, b: StudySiteInput) => request<StudySiteDetail>('PUT', `/api/study-sites/${id}`, b),
+  addRole: (id: number, b: { person_id: number; role: string; start_date: string | null; end_date: string | null }) =>
+    request<StudySiteDetail>('POST', `/api/study-sites/${id}/roles`, b),
+  rate: (id: number, b: { person_id: number | null; dimension: string; score: number; comment: string | null; replaces_id: number | null }) =>
+    request<Rating>('POST', `/api/study-sites/${id}/ratings`, b),
+  addFlag: (b: Partial<Compliance>) => request<Compliance>('POST', '/api/compliance-flags', b),
+  updateFlag: (id: number, b: Partial<Compliance>) => request<Compliance>('PUT', `/api/compliance-flags/${id}`, b),
+  unmapped: () => request<{ id: number; public_id: string | null; title: string; conditions: string[]; data_source: string }[]>('GET', '/api/admin/unmapped-studies?limit=200'),
+  mapIndication: (id: number, indication_id: number) => request<StudyDetail>('PUT', `/api/studies/${id}/indication`, { indication_id }),
+  importRuns: () => request<ImportRun[]>('GET', '/api/import-runs'),
+}
+
+export function pct(v: number | null): string {
+  return v == null ? '—' : `${Math.round(v * 100)}%`
 }

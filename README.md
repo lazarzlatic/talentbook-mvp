@@ -8,8 +8,8 @@ Requirements: `CRO/04-pretraga-osoblja-zahtevi.md` in the "Talent Book" project.
 | Iteration | Contents | Status |
 |---|---|---|
 | 1. Foundation | Alembic, login and per-CRO visibility (FR-13), MKB-10 and therapeutic areas (FR-01), sites (FR-02), staff (FR-03), qualifications and availability (FR-04) | ✅ |
-| 2. Data | public data import (FR-14), studies (FR-05), ratings (FR-06), compliance (FR-07), demo data (FR-12) | next |
-| 3. Search | "Find a team" (FR-08), search by role (FR-09), screens (FR-11) | |
+| 2. Data | public data import (FR-14), studies (FR-05), ratings (FR-06), compliance (FR-07), demo data (FR-12) | ✅ |
+| 3. Search | "Find a team" (FR-08), search by role (FR-09), screens (FR-11) | next |
 | 4. Wrap-up | shortlist and CSV (FR-10), NFR-02, NFR-06 | |
 
 ## Running it
@@ -26,7 +26,9 @@ docker compose up --build
 - App: http://localhost:8080
 - API docs (Swagger): http://localhost:8000/docs
 
-On first start (empty database) the api container runs the migrations and loads the MKB-10, the organizations, the users and the demo data. If the database still holds the **old** TalentBook (before Alembic), that data is deleted and the database is rebuilt. Afterwards the data stays between restarts.
+On first start (empty database) the api container runs the migrations and loads the MKB-10, the public data (ALIMS, ClinicalTrials.gov), the organizations, the users and the demo data. That takes about 20 seconds.
+
+**Coming from iteration 1?** The database is not refilled automatically. After `git pull` and `docker compose up --build`, run `docker compose exec api python -m app.seed --reset` once. If the database still holds the **old** TalentBook (before Alembic), that data is deleted and the database is rebuilt. Afterwards the data stays between restarts.
 
 ### Accounts
 
@@ -45,6 +47,8 @@ The password is `SEED_PASSWORD` from `.env`. If it is not set, the seed generate
 docker compose exec api python -m app.seed --reset         # delete everything and load fresh data
 docker compose exec api python -m app.seed --reset --random-seed 7
 docker compose exec api python -m app.importers.mkb10      # re-run the MKB-10 import only
+docker compose exec api python -m app.importers.alims      # ALIMS agendas (PDF)
+docker compose exec api python -m app.importers.ctgov      # ClinicalTrials.gov (Serbia)
 docker compose exec api pytest -q                          # tests (separate talent_test database)
 docker compose down -v                                     # stop and delete the database
 ```
@@ -71,7 +75,7 @@ cd ../frontend && npm install && npm run dev                      # :5173, /api 
 - Skills and schools are a shared catalog: any user can add a new entry, only APP_ADMIN changes existing ones.
 - `tests/test_tenancy.py` (NFR-09) checks every list and detail endpoint.
 
-## Data model (iteration 1)
+## Data model
 
 ```
 organization ─< app_user (APP_ADMIN | CRO_ADMIN)
@@ -82,6 +86,12 @@ person ─< site_staff (PI | SUB_I | CRC | STUDY_NURSE | PHARMACIST, from–to, 
        ─< qualification (GCP | LICENSE | IATA | OTHER, expiry)
        ─< person_indication (years of experience) >─ indication
        ─< employment / education / person_skill (from the old TalentBook)
+study (public or CRO) ─< study_site (status, milestones, aggregate numbers) >─ site
+                      study_site ─< study_role >─ person
+                      study_site ─< rating (dimension, 1–5, replaces_id)
+                      study_site ─< study_site_revision (audit trail)
+compliance_flag → site or person
+import_run (trail of every import)
 ```
 
 Every row with data has `organization_id`, `data_source` (`PUBLIC_ALIMS`, `PUBLIC_CTGOV`, `PUBLIC_MKB10`, `CRO`, `DEMO`), `source_ref`, `created_by`, `created_at` and `updated_at`. Enums are `VARCHAR` + `CHECK`. The migrations are in `backend/alembic/versions/`.
@@ -103,13 +113,63 @@ Source: Institut za javno zdravlje Srbije „Dr Milan Jovanović Batut“, [data
 - Each code gets its therapeutic area from the area's MKB ranges.
 - Search works by code (`C34`) or by name, with or without diacritics (`pluća` / `pluca`). It takes about 25 ms.
 
-## Demo data (temporary, iteration 1)
+## Public data (FR-14)
 
-- 6 shared institutions with 13 sites.
-- In each CRO: about 20 fictional people across 5 sites with teams, plus one site of its own with no team.
-- The UKC Srbije pulmonology site appears at every CRO, with a different team each time.
-- Edge cases:
-  - Alfa: a PI who takes no new studies, a coordinator who left, a site without a CRC, an expired GCP.
-  - Beta: a GCP about to expire, unconfirmed availability.
+Snapshots are in `backend/data/public/` (see the README there). The build environment cannot reach the sources, so the importers read files.
 
-Everything fictional has `data_source = DEMO` and a "DEMO" badge in the UI. Iteration 2 replaces this set with the full FR-12 set, built on real sites from ALIMS and ClinicalTrials.gov.
+| Source | What gets imported | Result |
+|---|---|---|
+| ALIMS, Clinical Trials Committee agendas (4 sessions, May 2025 – Feb 2026) | request number, title, protocol, sponsor, CRO (applicant), institutions and clinics, phase from the title | 41 studies; site on the study with status `START_UP`, shown as "Request submitted to ALIMS" |
+| ClinicalTrials.gov, all studies with a location in Serbia | NCT, title, phases, conditions, lead sponsor, status, dates, locations in Serbia | 1,884 studies, about 3,500 sites on studies |
+
+- Shared rows (`organization_id = NULL`) with `data_source` and `source_ref`. No metrics and no ratings.
+- **Investigator names are not imported.** The ALIMS "Izmene i dopune" section (amendments, with names) is skipped.
+- **Institutions:** the curated list in `app/importers/normalize.py` matches Serbian and English names ("Clinical Center of Serbia" = "Univerzitetski klinički centar Srbije"). New variants are recorded in `institution_alias`.
+  - Anonymous locations ("Research Site", "Novartis Investigative Site") are skipped.
+  - Unrecognized hospitals become new institutions and are listed in the import log (Admin page).
+- **Clinics:** these are standardized ("Klinika za pulmologiju"), so the same clinic from both sources is a single site.
+- **Indications:** mapped to MKB-10 with a dictionary of Serbian and English keywords.
+  - About 82% of studies get one automatically.
+  - The rest wait for manual mapping on the Admin page (APP_ADMIN).
+- **Status of the site on a study (ClinicalTrials.gov):**
+  - from the overall study status: RECRUITING → `ENROLLING`, ACTIVE_NOT_RECRUITING → `FOLLOW_UP`, COMPLETED/TERMINATED → `CLOSED`
+  - the public source has no site-level data.
+- Re-importing creates no duplicates (keys: ALIMS request number, NCT, MKB code).
+
+## Studies, ratings, compliance (FR-05 – FR-07)
+
+- **Site on a study** (`study_site`):
+  - status, milestones and aggregate numbers, never patient-level data;
+  - milestones must be chronological, and a forbidden status change (e.g. `CLOSED` → `ENROLLING`) returns 422;
+  - a site may skip forward through the life cycle but never go back; `HALTED` can resume or close.
+- **Derived values in the API:** `enrollment_ratio`, `retention_rate`, `deviation_rate`, `days_to_activation`, `days_to_first_patient`, `feasibility_response_days`.
+- **Audit trail (NFR-04):** every change of a site on a study is stored in `study_site_revision` (who, when, old and new values), at `GET /api/study-sites/{id}/revisions`.
+- **Confidential study:** someone who did not enter it sees only the area, phase and year. Search by title does not reveal it.
+- **Ratings:**
+  - 1–5 per dimension, always tied to a site on a study, `created_by` is mandatory, comment up to 280 characters;
+  - the average is shown only from 3 ratings up;
+  - a rating is never changed or deleted: a correction (`replaces_id`) is a new row that replaces the old one in the average;
+  - public records have no ratings.
+- **Compliance:** an active `DEBARMENT` marks the person as excluded (`debarred`), which the FR-08 search applies in iteration 3. Other findings are a badge.
+
+## Demo data (FR-12)
+
+- `python -m app.seed --reset` loads three fictional CROs.
+- Each CRO gets:
+  - 14 real sites from public data (4 of them shared by all three CROs, with different staff and history);
+  - about 80 fictional people in five roles;
+  - 20 studies with milestones, numbers, roles and ratings;
+  - compliance findings;
+  - one site of its own entered by the CRO.
+- **Edge cases:**
+  - a site without history;
+  - an expired and an expiring GCP;
+  - an active audit finding and an active debarment;
+  - a site without a CRC;
+  - a PI who takes no new studies;
+  - unconfirmed availability;
+  - confidential studies.
+- Sponsors and drug codes are fictional ("Nordvale Therapeutics", "KSB-832"), so no real company gets invented results.
+- Everything fictional has `data_source = DEMO` and the "DEMO" badge.
+- The same `--random-seed` gives the same data.
+- **Postponed:** the shortlist from FR-12 arrives with FR-10 in iteration 4, when its table exists.

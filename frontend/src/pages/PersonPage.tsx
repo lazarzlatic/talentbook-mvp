@@ -1,5 +1,5 @@
 import {
-  Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Link, Stack, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Link, Stack, Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import BusinessIcon from '@mui/icons-material/Business'
@@ -18,13 +18,14 @@ import EmploymentDialog from '../components/EmploymentDialog'
 import { AvailabilityDialog, PersonIndicationsDialog, QualificationDialog } from '../components/PersonDialogs'
 import PersonFormDialog from '../components/PersonFormDialog'
 import SkillsDialog from '../components/SkillsDialog'
+import { ComplianceDialog, ComplianceList, RatingSummary, StatusChip, StudyMeta } from '../components/StudyBits'
 import {
   AvailabilityChip, DemoBadge, ErrorBox, GcpChip, Loading, OwnerBadge, PersonAvatar, QualStatusChip, RoleChip, SkillChip,
 } from '../components/common'
 
 type Modal =
   | { kind: 'person' } | { kind: 'skills' } | { kind: 'delete' } | { kind: 'availability' } | { kind: 'indications' }
-  | { kind: 'employment'; item?: Employment } | { kind: 'education'; item?: Education } | { kind: 'qualification'; item?: Qualification }
+  | { kind: 'flag' } | { kind: 'employment'; item?: Employment } | { kind: 'education'; item?: Education } | { kind: 'qualification'; item?: Qualification }
 
 const CATEGORY_LABEL: Record<string, string> = { procedure: 'Procedure', system: 'Sistemi' }
 const LANG: Record<string, string> = { sr: 'srpski', en: 'engleski', de: 'nemački', fr: 'francuski', ru: 'ruski', hu: 'mađarski' }
@@ -64,6 +65,7 @@ export default function PersonPage() {
   return (
     <Stack spacing={2} sx={{ maxWidth: 900, mx: 'auto' }}>
       <ErrorBox error={error} />
+      {p.debarred && <Alert severity="error">Osoba je na aktivnoj listi zabrana: isključena je iz pretrage.</Alert>}
       <Card>
         <Box sx={{ height: 90, background: 'linear-gradient(120deg, #1f5fbf 0%, #5aa0e6 100%)' }} />
         <CardContent sx={{ pt: 0 }}>
@@ -122,6 +124,34 @@ export default function PersonPage() {
             </Stack>
           </Box>
         ))}
+      </Section>
+
+      <Section title={`Studije${p.active_studies ? ` · ${p.active_studies} aktivnih` : ''}`}>
+        {p.studies.length === 0 && <Empty />}
+        <Stack spacing={1.25}>
+          {p.studies.map((x) => (
+            <Stack key={x.id} direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+              <RoleChip role={x.role} muted={!!x.end_date} />
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Link component={RouterLink} to={`/study-sites/${x.study_site_id}`} underline="hover"
+                  sx={{ fontWeight: 600, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                  {x.study.title}
+                </Link>
+                <StudyMeta study={x.study} />
+                <Typography variant="caption" color="text.secondary">{x.site.name}</Typography>
+              </Box>
+              <StatusChip status={x.status} />
+            </Stack>
+          ))}
+        </Stack>
+      </Section>
+
+      <Section title="Ocene saradnje">
+        <RatingSummary summary={p.ratings} />
+      </Section>
+
+      <Section title="Usklađenost">
+        <ComplianceList flags={p.compliance} onAdd={canEdit ? () => setModal({ kind: 'flag' }) : undefined} />
       </Section>
 
       <Section title="Kvalifikacije" onAdd={canEdit ? () => setModal({ kind: 'qualification' }) : undefined}>
@@ -229,6 +259,8 @@ export default function PersonPage() {
         ))}
       </Section>
 
+      <ComplianceDialog open={modal?.kind === 'flag'} target={{ person_id: p.id }} onClose={() => setModal(null)}
+        onSaved={() => { setModal(null); api.person(p.id).then(setP) }} />
       <PersonFormDialog open={modal?.kind === 'person'} person={p} onClose={() => setModal(null)} onSaved={saved} />
       <SkillsDialog open={modal?.kind === 'skills'} person={p} onClose={() => setModal(null)} onSaved={saved} />
       <AvailabilityDialog open={modal?.kind === 'availability'} person={p} onClose={() => setModal(null)} onSaved={saved} />

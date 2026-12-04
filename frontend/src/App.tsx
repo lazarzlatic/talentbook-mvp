@@ -19,10 +19,15 @@ import SearchPage from './pages/SearchPage'
 import SitePage from './pages/SitePage'
 import SitesPage from './pages/SitesPage'
 import SkillsPage from './pages/SkillsPage'
+import AdminPage from './pages/AdminPage'
+import StudiesPage from './pages/StudiesPage'
+import StudyPage from './pages/StudyPage'
+import StudySitePage from './pages/StudySitePage'
 
 const nav = [
   { to: '/', label: 'Ljudi' },
   { to: '/sites', label: 'Centri' },
+  { to: '/studies', label: 'Studije' },
   { to: '/employers', label: 'Ustanove' },
   { to: '/skills', label: 'Veštine' },
 ]
@@ -42,6 +47,7 @@ export default function App() {
   if (loading) return <Loading />
   if (!me) return <LoginPage />
 
+  const links = me.role === 'APP_ADMIN' ? [...nav, { to: '/admin', label: 'Admin' }] : nav
   const orgName = me.role === 'APP_ADMIN' ? 'Administrator aplikacije' : me.organization?.name
 
   return (
@@ -51,7 +57,7 @@ export default function App() {
           <IconButton sx={{ display: { md: 'none' } }} onClick={(e) => setNavMenu(e.currentTarget)}><MenuIcon /></IconButton>
           <Typography variant="h6" sx={{ fontWeight: 800, color: 'primary.main', mr: 2 }}>TalentBook</Typography>
           <Box sx={{ display: { xs: 'none', md: 'flex' }, gap: 0.5 }}>
-            {nav.map((n) => (
+            {links.map((n) => (
               <Button key={n.to} component={NavLink} to={n.to} end={n.to === '/'} color="inherit"
                 sx={{ '&.active': { color: 'primary.main', fontWeight: 700 } }}>
                 {n.label}
@@ -90,7 +96,7 @@ export default function App() {
             </MenuItem>
           </Menu>
           <Menu anchorEl={navMenu} open={!!navMenu} onClose={() => setNavMenu(null)}>
-            {nav.map((n) => <MenuItem key={n.to} onClick={() => { setNavMenu(null); navigate(n.to) }}>{n.label}</MenuItem>)}
+            {links.map((n) => <MenuItem key={n.to} onClick={() => { setNavMenu(null); navigate(n.to) }}>{n.label}</MenuItem>)}
           </Menu>
         </Toolbar>
       </AppBar>
@@ -101,6 +107,10 @@ export default function App() {
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SitePage />} />
           <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/studies" element={<StudiesPage />} />
+          <Route path="/studies/:id" element={<StudyPage />} />
+          <Route path="/study-sites/:id" element={<StudySitePage />} />
+          <Route path="/admin" element={<AdminPage />} />
           <Route path="/employers" element={<EmployersPage />} />
           <Route path="/employers/:id" element={<EmployerPage />} />
         </Routes>

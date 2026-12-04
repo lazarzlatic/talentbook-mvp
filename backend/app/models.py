@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
@@ -390,7 +391,155 @@ class Qualification(Owned, Base):
     )
 
 
+# ------------------------------------------------------------------ studies (iteration 2, FR-05..07)
+class Study(Owned, Base):
+    __tablename__ = "study"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    protocol_code: Mapped[str | None] = mapped_column(String(120))
+    public_id: Mapped[str | None] = mapped_column(String(40))  # NCT number or ALIMS request number
+    sponsor_name: Mapped[str | None] = mapped_column(String(250))
+    cro_name: Mapped[str | None] = mapped_column(String(250))
+    phase: Mapped[str | None] = mapped_column(String(3))  # highest phase, for filtering
+    phase_label: Mapped[str | None] = mapped_column(String(20))  # as written, e.g. "II/III"
+    indication_id: Mapped[int | None] = mapped_column(ForeignKey("indication.id", ondelete="SET NULL"), index=True)
+    conditions: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")  # source wording
+    public_status: Mapped[str | None] = mapped_column(String(40))  # ClinicalTrials.gov overall status
+    submitted_on: Mapped[date | None] = mapped_column(Date)
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    is_confidential: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+    indication: Mapped[Indication | None] = relationship()
+    sites: Mapped[list["StudySite"]] = relationship(back_populates="study", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        *owned_checks("study"),
+        CheckConstraint(E.check_in("phase", E.STUDY_PHASE), name="ck_study_phase"),
+        Index("uq_study_public_id", "public_id", unique=True, postgresql_where=text("public_id IS NOT NULL AND organization_id IS NULL")),
+    )
+
+
+class StudySite(Owned, Base):
+    """A site on a study ("centar na studiji"). All numbers are aggregates - never patient-level data."""
+
+    __tablename__ = "study_site"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("study.id", ondelete="CASCADE"), index=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("site.id", ondelete="RESTRICT"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="IDENTIFIED")
+    feasibility_sent_on: Mapped[date | None] = mapped_column(Date)
+    feasibility_returned_on: Mapped[date | None] = mapped_column(Date)
+    selected_on: Mapped[date | None] = mapped_column(Date)
+    activated_on: Mapped[date | None] = mapped_column(Date)
+    first_patient_on: Mapped[date | None] = mapped_column(Date)
+    last_patient_on: Mapped[date | None] = mapped_column(Date)
+    closed_on: Mapped[date | None] = mapped_column(Date)
+    target_enrollment: Mapped[int | None] = mapped_column(Integer)
+    screened: Mapped[int | None] = mapped_column(Integer)
+    randomized: Mapped[int | None] = mapped_column(Integer)
+    screen_failed: Mapped[int | None] = mapped_column(Integer)
+    discontinued: Mapped[int | None] = mapped_column(Integer)
+    major_deviations: Mapped[int | None] = mapped_column(Integer)
+    avg_query_response_days: Mapped[float | None] = mapped_column(Float)
+
+    study: Mapped[Study] = relationship(back_populates="sites")
+    site: Mapped["Site"] = relationship()
+    roles: Mapped[list["StudyRole"]] = relationship(back_populates="study_site", cascade="all, delete-orphan")
+    ratings: Mapped[list["Rating"]] = relationship(back_populates="study_site", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        *owned_checks("study_site"),
+        CheckConstraint(E.check_in("status", E.STUDY_SITE_STATUS), name="ck_study_site_status"),
+        CheckConstraint(
+            "COALESCE(target_enrollment, 0) >= 0 AND COALESCE(screened, 0) >= 0 AND COALESCE(randomized, 0) >= 0 "
+            "AND COALESCE(screen_failed, 0) >= 0 AND COALESCE(discontinued, 0) >= 0 AND COALESCE(major_deviations, 0) >= 0",
+            name="ck_study_site_counts",
+        ),
+        UniqueConstraint("study_id", "site_id", "organization_id", name="uq_study_site", postgresql_nulls_not_distinct=True),
+    )
+
+
+class StudySiteRevision(Owned, Base):
+    """NFR-04 audit trail: every change of milestones/metrics keeps the previous values."""
+
+    __tablename__ = "study_site_revision"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    study_site_id: Mapped[int] = mapped_column(ForeignKey("study_site.id", ondelete="CASCADE"), index=True)
+    old_values: Mapped[dict] = mapped_column(JSONB)
+    new_values: Mapped[dict] = mapped_column(JSONB)
+
+    __table_args__ = (*owned_checks("study_site_revision"),)
+
+
+class StudyRole(Owned, Base):
+    __tablename__ = "study_role"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    study_site_id: Mapped[int] = mapped_column(ForeignKey("study_site.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+
+    study_site: Mapped[StudySite] = relationship(back_populates="roles")
+    person: Mapped[Person] = relationship()
+
+    __table_args__ = (
+        *owned_checks("study_role"),
+        CheckConstraint(E.check_in("role", E.STAFF_ROLE), name="ck_study_role_role"),
+        CheckConstraint("end_date IS NULL OR start_date IS NULL OR end_date >= start_date", name="ck_study_role_dates"),
+    )
+
+
+class Rating(Owned, Base):
+    """Never updated or deleted: a correction is a new row with replaces_id (the old one drops out of averages)."""
+
+    __tablename__ = "rating"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    study_site_id: Mapped[int] = mapped_column(ForeignKey("study_site.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[int | None] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)  # NULL = site rating
+    dimension: Mapped[str] = mapped_column(String(30))
+    score: Mapped[int] = mapped_column(SmallInteger)
+    comment: Mapped[str | None] = mapped_column(String(280))
+    replaces_id: Mapped[int | None] = mapped_column(ForeignKey("rating.id", ondelete="SET NULL"), unique=True)
+
+    study_site: Mapped[StudySite] = relationship(back_populates="ratings")
+
+    __table_args__ = (
+        *owned_checks("rating"),
+        CheckConstraint(E.check_in("dimension", E.RATING_DIMENSION), name="ck_rating_dimension"),
+        CheckConstraint("score BETWEEN 1 AND 5", name="ck_rating_score"),
+    )
+
+
+class ComplianceFlag(Owned, Base):
+    __tablename__ = "compliance_flag"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[int | None] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(20))
+    severity: Mapped[str | None] = mapped_column(String(10))
+    found_on: Mapped[date] = mapped_column(Date)
+    resolved_on: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(500))
+
+    __table_args__ = (
+        *owned_checks("compliance_flag"),
+        CheckConstraint("site_id IS NOT NULL OR person_id IS NOT NULL", name="ck_compliance_target"),
+        CheckConstraint(E.check_in("type", E.COMPLIANCE_TYPE), name="ck_compliance_type"),
+        CheckConstraint(E.check_in("severity", E.SEVERITY), name="ck_compliance_severity"),
+        CheckConstraint("resolved_on IS NULL OR resolved_on >= found_on", name="ck_compliance_dates"),
+    )
+
+
 # tables whose rows carry organization_id (used by tenancy.py and tests)
-OWNED_MODELS = [Person, Employer, InstitutionAlias, Site, SiteIndication, SiteStaff, PersonIndication, Qualification]
+OWNED_MODELS = [Person, Employer, InstitutionAlias, Site, SiteIndication, SiteStaff, PersonIndication, Qualification,
+                Study, StudySite, StudySiteRevision, StudyRole, Rating, ComplianceFlag]
 # children that inherit visibility from person
 PERSON_CHILDREN = [Employment, Education, PersonSkill]

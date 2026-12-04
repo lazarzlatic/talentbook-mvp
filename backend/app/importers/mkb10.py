@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm import Session
 
 from ..catalogs import chapter_for, normalize_code, reassign_areas
@@ -221,6 +222,7 @@ def import_files(db: Session, paths: list[Path]) -> ImportRun:
             run.updated += 1
     db.flush()
     reassign_areas(db)
+    flag_modified(run, "errors")  # JSONB in-place appends are not tracked
     run.finished_at = datetime.now(UTC)
     return run
 

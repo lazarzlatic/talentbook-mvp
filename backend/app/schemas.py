@@ -325,6 +325,10 @@ class SiteProfile(SiteOut):
     staff_current: list[StaffOut]
     staff_past: list[StaffOut]
     missing_roles: list[str]
+    studies: list["SiteStudyRow"] = []
+    experience: list["AreaExperience"] = []
+    compliance: list["ComplianceOut"] = []
+    ratings: list["DimensionSummaryOut"] = []
 
 
 # ------------------------------------------------------------------ person parts
@@ -510,6 +514,11 @@ class PersonProfile(PersonOut):
     gcp_valid: bool
     gcp_expiring: bool
     total_experience_months: int
+    studies: list["StudyParticipation"] = []
+    active_studies: int = 0
+    compliance: list["ComplianceOut"] = []
+    ratings: list["DimensionSummaryOut"] = []
+    debarred: bool = False
 
 
 class MatchedSkill(BaseModel):
@@ -538,3 +547,237 @@ class PersonSearchItem(BaseModel):
 class SearchResult(BaseModel):
     total: int
     items: list[PersonSearchItem]
+
+
+# ------------------------------------------------------------------ studies (iteration 2)
+Phase = Literal["I", "II", "III", "IV"]
+StudySiteStatus = Literal["IDENTIFIED", "FEASIBILITY", "QUALIFIED", "SELECTED", "NOT_SELECTED", "START_UP",
+                          "ACTIVATED", "ENROLLING", "FOLLOW_UP", "CLOSED", "HALTED"]
+Dimension = Literal["RESPONSIVENESS", "COMMUNICATION", "TIMELINESS", "DATA_QUALITY", "PROTOCOL_ADHERENCE", "COMMITMENT"]
+
+
+class StudyIn(BaseModel):
+    title: str = Field(min_length=1, examples=["Randomizovana studija faze 3 u HOBP"])
+    protocol_code: str | None = None
+    public_id: str | None = Field(None, description="NCT number or ALIMS request number")
+    sponsor_name: str | None = None
+    cro_name: str | None = None
+    phase: Phase | None = None
+    indication_id: int | None = None
+    indication_code: str | None = Field(None, examples=["J44"])
+    submitted_on: date | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    is_confidential: bool = False
+    organization_id: int | None = Field(None, description="APP_ADMIN only; ignored for CRO_ADMIN")
+
+
+class StudyOut(OwnedOut):
+    """For a confidential study seen by someone who did not enter it, only area, phase and year are filled."""
+
+    id: int
+    title: str
+    protocol_code: str | None
+    public_id: str | None
+    sponsor_name: str | None
+    cro_name: str | None
+    phase: str | None
+    phase_label: str | None
+    indication: IndicationOut | None
+    therapeutic_area: AreaRef | None
+    conditions: list[str]
+    public_status: str | None
+    submitted_on: date | None
+    start_date: date | None
+    end_date: date | None
+    year: int | None
+    is_confidential: bool
+    masked: bool
+    source_ref: str | None
+
+
+class StudyListItem(StudyOut):
+    site_count: int
+
+
+class StudyList(BaseModel):
+    total: int
+    items: list[StudyListItem]
+
+
+class Derived(BaseModel):
+    enrollment_ratio: float | None
+    retention_rate: float | None
+    deviation_rate: float | None
+    days_to_activation: int | None
+    days_to_first_patient: int | None
+    feasibility_response_days: int | None
+
+
+class StudySiteIn(BaseModel):
+    site_id: int | None = None
+    status: StudySiteStatus = "IDENTIFIED"
+    feasibility_sent_on: date | None = None
+    feasibility_returned_on: date | None = None
+    selected_on: date | None = None
+    activated_on: date | None = None
+    first_patient_on: date | None = None
+    last_patient_on: date | None = None
+    closed_on: date | None = None
+    target_enrollment: int | None = Field(None, ge=0)
+    screened: int | None = Field(None, ge=0)
+    randomized: int | None = Field(None, ge=0)
+    screen_failed: int | None = Field(None, ge=0)
+    discontinued: int | None = Field(None, ge=0)
+    major_deviations: int | None = Field(None, ge=0)
+    avg_query_response_days: float | None = Field(None, ge=0)
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "site_id": 1, "status": "ENROLLING", "selected_on": "2025-03-01", "activated_on": "2025-05-15",
+        "first_patient_on": "2025-06-02", "target_enrollment": 12, "screened": 15, "randomized": 10,
+        "screen_failed": 5, "discontinued": 1, "major_deviations": 0, "avg_query_response_days": 3.5}]})
+
+
+class StudyRoleIn(BaseModel):
+    person_id: int
+    role: Role
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class StudyRoleOut(OwnedOut):
+    id: int
+    person: PersonRef
+    role: str
+    start_date: date | None
+    end_date: date | None
+
+
+class RatingIn(BaseModel):
+    person_id: int | None = Field(None, description="Empty = rating of the site")
+    dimension: Dimension
+    score: int = Field(ge=1, le=5)
+    comment: str | None = Field(None, max_length=280)
+    replaces_id: int | None = Field(None, description="Correction: id of the rating this one replaces")
+
+
+class RatingOut(OwnedOut):
+    id: int
+    study_site_id: int
+    person_id: int | None
+    dimension: str
+    score: int
+    comment: str | None
+    replaces_id: int | None
+    created_by: int | None
+    created_at: datetime
+    replaced: bool = False
+
+
+class DimensionSummaryOut(BaseModel):
+    dimension: str
+    average: float | None  # null until at least 3 ratings
+    count: int
+
+
+class RatingsOut(BaseModel):
+    summary: list[DimensionSummaryOut]
+    items: list[RatingOut]
+
+
+class StudySiteSummary(OwnedOut):
+    id: int
+    status: str
+    site: SiteRef
+    employer: EmployerRef
+    selected_on: date | None
+    activated_on: date | None
+    first_patient_on: date | None
+    target_enrollment: int | None
+    randomized: int | None
+    derived: Derived
+
+
+class StudySiteOut(StudySiteSummary):
+    study: StudyOut
+    feasibility_sent_on: date | None
+    feasibility_returned_on: date | None
+    last_patient_on: date | None
+    closed_on: date | None
+    screened: int | None
+    screen_failed: int | None
+    discontinued: int | None
+    major_deviations: int | None
+    avg_query_response_days: float | None
+    roles: list[StudyRoleOut]
+    ratings: RatingsOut
+    is_public: bool
+
+
+class StudyDetail(StudyOut):
+    sites: list[StudySiteSummary]
+
+
+class ComplianceIn(BaseModel):
+    site_id: int | None = None
+    person_id: int | None = None
+    type: Literal["AUDIT_FINDING", "INSPECTION_483", "WARNING_LETTER", "DEBARMENT", "OTHER"]
+    severity: Literal["MINOR", "MAJOR", "CRITICAL"] | None = None
+    found_on: date
+    resolved_on: date | None = None
+    note: str | None = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.site_id and not self.person_id:
+            raise ValueError("site_id or person_id is required")
+        if self.resolved_on and self.resolved_on < self.found_on:
+            raise ValueError("resolved_on must be on or after found_on")
+        return self
+
+
+class ComplianceOut(OwnedOut):
+    id: int
+    site_id: int | None
+    person_id: int | None
+    type: str
+    severity: str | None
+    found_on: date
+    resolved_on: date | None
+    note: str | None
+    active: bool = False
+
+
+class StudyParticipation(BaseModel):
+    """A person's role on a study (person profile)."""
+
+    id: int
+    role: str
+    start_date: date | None
+    end_date: date | None
+    study_site_id: int
+    status: str
+    study: StudyOut
+    site: SiteRef
+
+
+class AreaExperience(BaseModel):
+    area: str | None
+    public_studies: int
+    own_studies: int
+
+
+class UnmappedStudy(BaseModel):
+    id: int
+    public_id: str | None
+    title: str
+    conditions: list[str]
+    data_source: str
+
+
+class SiteStudyRow(StudySiteSummary):
+    study: StudyOut
+
+
+SiteProfile.model_rebuild()
+PersonProfile.model_rebuild()

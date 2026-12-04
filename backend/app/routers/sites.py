@@ -117,6 +117,12 @@ ROLE_ORDER = {r: i for i, r in enumerate(E.STAFF_ROLE)}
 
 
 def _site_profile(site: Site) -> s.SiteProfile:
+    from sqlalchemy.orm import object_session
+
+    from ..tenancy import get_principal
+    from .studies import site_extras
+
+    db = object_session(site)
     staff = sorted(site.staff, key=lambda x: (ROLE_ORDER[x.role], x.is_backup, x.start_date))
     current = [x for x in staff if x.end_date is None]
     past = sorted((x for x in staff if x.end_date is not None), key=lambda x: x.end_date, reverse=True)
@@ -128,6 +134,7 @@ def _site_profile(site: Site) -> s.SiteProfile:
         staff_current=[_staff_out(x, staff) for x in current],
         staff_past=[_staff_out(x, staff) for x in past],
         missing_roles=[r for r in E.STAFF_ROLE if not any(x.role == r for x in current)],
+        **site_extras(db, site.id, get_principal(db)),
     )
 
 
