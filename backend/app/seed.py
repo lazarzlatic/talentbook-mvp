@@ -32,6 +32,8 @@ from .enums import RATING_DIMENSION
 from .importers import alims, ctgov, mkb10
 from .importers.normalize import NO_CLINIC
 from .models import (
+    Shortlist,
+    ShortlistItem,
     AppUser,
     ComplianceFlag,
     Employer,
@@ -441,6 +443,49 @@ def create_demo(db, orgs, rnd: random.Random) -> list[str]:
     return notes
 
 
+SHORTLIST_CODES = ["C34", "C50", "C18", "C61", "I50", "E11", "G35", "J44"]
+
+
+def create_shortlists(db, orgs) -> list[str]:
+    """FR-12: one shortlist per CRO, made by running the real search (FR-08) as that CRO's first admin."""
+    from .schemas import SiteSearchIn
+    from .search import search_sites
+    from .tenancy import Principal, set_principal
+
+    notes = []
+    inds = {i.code: i for i in db.scalars(select(Indication).where(Indication.code.in_(SHORTLIST_CODES)))}
+    for org, slug, users in orgs:
+        admin = users[0]
+        set_principal(db, Principal(user_id=admin.id, role="CRO_ADMIN", organization_id=org.id))
+        try:
+            best = None
+            for code in SHORTLIST_CODES:  # first indication with at least 2 matching sites at this CRO
+                if code not in inds:
+                    continue
+                q = SiteSearchIn(indication_id=inds[code].id, phase="III", patients_needed=10, limit=200)
+                res = search_sites(db, q)
+                if res["total"] >= 2:
+                    best = (code, q, res)
+                    break
+            if best is None:
+                continue
+            code, q, res = best
+            sl = Shortlist(name=f"{code} faza III – predlog centara", note="Demo uži izbor napravljen pretragom „Nađi tim” (demo).",
+                           indication_id=q.indication_id, search_profile=q.model_dump(mode="json"),
+                           organization_id=org.id, data_source=DEMO, created_by=admin.id)
+            db.add(sl)
+            db.flush()
+            for pos, item in enumerate(res["items"][:3], start=1):
+                db.add(ShortlistItem(shortlist_id=sl.id, site_id=item["site"]["id"], position=pos, snapshot=item,
+                                     note="Najviši skor" if pos == 1 else None, organization_id=org.id, data_source=DEMO,
+                                     created_by=admin.id))
+            db.flush()
+            notes.append(f"{org.name}: shortlist \"{sl.name}\" with {min(3, res['total'])} sites")
+        finally:
+            db.info.pop("principal", None)
+    return notes
+
+
 def seed(reset: bool, random_seed: int) -> int:
     if not reset and is_legacy_schema():
         print("Old TalentBook schema found (before Alembic): its demo data is deleted and the database is rebuilt.")
@@ -457,9 +502,11 @@ def seed(reset: bool, random_seed: int) -> int:
         lines = [load_mkb10(db), *load_public(db)]
         orgs = create_orgs_and_users(db, password)
         lines += create_demo(db, orgs, rnd)
+        db.flush()
+        lines += create_shortlists(db, orgs)
         db.commit()
         counts = {m.__tablename__: db.scalar(select(func.count()).select_from(m))
-                  for m in (Person, Site, Study, StudySite, StudyRole, Rating, ComplianceFlag)}
+                  for m in (Person, Site, Study, StudySite, StudyRole, Rating, ComplianceFlag, Shortlist, ShortlistItem)}
     print("\n".join(lines))
     print("Counts:", counts)
     print("\nAccounts (password from SEED_PASSWORD):" if settings.seed_password else

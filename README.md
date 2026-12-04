@@ -10,7 +10,7 @@ Requirements: `CRO/04-pretraga-osoblja-zahtevi.md` in the "Talent Book" project.
 | 1. Foundation | Alembic, login and per-CRO visibility (FR-13), MKB-10 and therapeutic areas (FR-01), sites (FR-02), staff (FR-03), qualifications and availability (FR-04) | ✅ |
 | 2. Data | public data import (FR-14), studies (FR-05), ratings (FR-06), compliance (FR-07), demo data (FR-12) | ✅ |
 | 3. Search | "Find a team" (FR-08), search by role (FR-09), screens (FR-11) | ✅ |
-| 4. Wrap-up | shortlist and CSV (FR-10), NFR-02, NFR-06 | next |
+| 4. Wrap-up | shortlist and CSV (FR-10), NFR-02, NFR-06 | ✅ |
 
 ## Running it
 
@@ -49,7 +49,8 @@ docker compose exec api python -m app.seed --reset --random-seed 7
 docker compose exec api python -m app.importers.mkb10      # re-run the MKB-10 import only
 docker compose exec api python -m app.importers.alims      # ALIMS agendas (PDF)
 docker compose exec api python -m app.importers.ctgov      # ClinicalTrials.gov (Serbia)
-docker compose exec api pytest -q                          # tests (separate talent_test database)
+docker compose exec api pytest -q                          # tests (separate talent_test database, ~1.5 min)
+docker compose exec -e SKIP_LOAD_TEST=1 api pytest -q      # same, without the 10k/2k load test
 docker compose down -v                                     # stop and delete the database
 ```
 
@@ -184,6 +185,30 @@ Page **"Nađi tim"** (start page), API `POST /api/search/sites`. Try it with alf
 
 Page **"Ljudi"**, `GET /api/people` with the old filters plus `role`, `city` (city of the site), `therapeutic_area_id`, `indication_id`, `gcp_valid`, `available_only`, `min_tenure_months`. Each result shows the current site and role, areas, GCP status and availability.
 
+## Shortlist and CSV (FR-10)
+
+- On a result card, **"Uži izbor"** puts the site on an existing shortlist or on a new one. A new shortlist stores the search profile.
+- Page **"Uži izbor"**: the lists of your CRO; each list shows its profile, the sites with notes, **"Izvezi CSV"** and **"Ponovi pretragu"** (opens "Nađi tim" with the saved profile and runs it).
+- The sites on a list are shown with the current search result. A site that no longer passes the hard filters is marked, and the snapshot from the moment it was added is shown.
+- API: `GET/POST /api/shortlists`, `GET/PUT/DELETE /api/shortlists/{id}`, `POST /api/shortlists/{id}/items`, `PUT/DELETE /api/shortlist-items/{id}`, `GET /api/shortlists/{id}/export.csv`.
+- CSV columns: site, institution, city, PI, CRC, score, patients per year for the indication, PI active studies, PI GCP status, passes filters, note. UTF-8 with BOM and `;` as separator, so Excel with Serbian settings opens it directly.
+- The seed makes one shortlist per CRO by running the real search.
+
+## Performance (NFR-02)
+
+`tests/test_load.py` creates a separate database (`talent_loadtest`) with 10,000 people and 2,000 sites for one CRO, plus 1,500 studies and 6,000 sites on studies, and runs 16 searches. Every search must answer in under 1 second. Measured here: 0.23–0.38 s per search, with 340–870 ranked sites. Run only this test (prints the timings):
+
+```bash
+docker compose exec api pytest tests/test_load.py -q -s
+```
+
+The search loads data with a fixed number of queries (column selects, one array parameter per query), whatever the number of sites.
+
+## Personal data (NFR-06)
+
+- `GET /api/people/{id}/export`: everything about one person as JSON (profile, career, education, skills, qualifications, indications, site and study roles, ratings of the person, compliance findings). The download icon on the person's profile.
+- `DELETE /api/people/{id}` deletes the person and all those rows. The site-level metrics of a study (enrollment, deviations…) stay: they are aggregate and name no one.
+
 ## Demo data (FR-12)
 
 - `python -m app.seed --reset` loads three fictional CROs.
@@ -192,7 +217,8 @@ Page **"Ljudi"**, `GET /api/people` with the old filters plus `role`, `city` (ci
   - about 80 fictional people in five roles;
   - 20 studies with milestones, numbers, roles and ratings;
   - compliance findings;
-  - one site of its own entered by the CRO.
+  - one site of its own entered by the CRO;
+  - one shortlist made by the real search.
 - **Edge cases:**
   - a site without history;
   - an expired and an expiring GCP;
@@ -204,4 +230,3 @@ Page **"Ljudi"**, `GET /api/people` with the old filters plus `role`, `city` (ci
 - Sponsors and drug codes are fictional ("Nordvale Therapeutics", "KSB-832"), so no real company gets invented results.
 - Everything fictional has `data_source = DEMO` and the "DEMO" badge.
 - The same `--random-seed` gives the same data.
-- **Postponed:** the shortlist from FR-12 arrives with FR-10 in iteration 4, when its table exists.

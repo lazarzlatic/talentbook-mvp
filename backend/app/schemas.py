@@ -891,3 +891,55 @@ class SearchOptions(BaseModel):
     equipment: list[str]
     weights: dict[str, float]
     weight_labels: dict[str, str]
+
+
+# ------------------------------------------------------------------ FR-10 shortlists
+class ShortlistIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "name": "NSCLC faza III – Srbija", "note": "Za sponzora do petka",
+        "search_profile": {"indication_id": 1234, "phase": "III", "required_roles": ["PI", "CRC"], "patients_needed": 10},
+    }]})
+
+    name: str = Field(min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=2000)
+    search_profile: SiteSearchIn = Field(description="Search input that produced the list (repeatable)")
+    organization_id: int | None = Field(None, description="APP_ADMIN only; ignored for CRO_ADMIN")
+
+
+class ShortlistUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=2000)
+
+
+class ShortlistItemIn(BaseModel):
+    site_id: int
+    note: str | None = Field(None, max_length=1000)
+
+
+class ShortlistItemNote(BaseModel):
+    note: str | None = Field(None, max_length=1000)
+
+
+class ShortlistOut(OwnedOut):
+    id: int
+    name: str
+    note: str | None
+    indication: IndicationOut | None
+    search_profile: dict
+    created_at: datetime
+    item_count: int = 0
+
+
+class ShortlistItemOut(OwnedOut):
+    id: int
+    site: SiteRef
+    employer: EmployerRef
+    position: int
+    note: str | None
+    passes_filters: bool = Field(description="False when the site no longer passes the hard filters of the saved profile")
+    result: SiteSearchItem | None = Field(description="Current search result for the site (or the snapshot from when it was added)")
+    from_snapshot: bool
+
+
+class ShortlistDetail(ShortlistOut):
+    items: list[ShortlistItemOut]

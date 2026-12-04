@@ -61,11 +61,14 @@ def test_volume_per_cro(seeded):
         assert roles == {"PI", "SUB_I", "CRC", "STUDY_NURSE", "PHARMACIST"}
         assert q(c, "SELECT count(*) FROM rating WHERE organization_id = %s", org_id)[0][0] > 0
         assert q(c, "SELECT count(*) FROM compliance_flag WHERE organization_id = %s", org_id)[0][0] >= 2
+        # FR-12: one shortlist per CRO, with sites, made by the real search
+        assert q(c, "SELECT count(*) FROM shortlist WHERE organization_id = %s", org_id)[0][0] == 1
+        assert q(c, "SELECT count(*) FROM shortlist_item WHERE organization_id = %s", org_id)[0][0] >= 2
 
 
 def test_demo_rows_are_marked_and_on_real_sites(seeded):
     c, _ = seeded
-    for table in ("person", "site_staff", "study", "study_site", "study_role", "rating", "compliance_flag", "qualification"):
+    for table in ("person", "site_staff", "study", "study_site", "study_role", "rating", "compliance_flag", "qualification", "shortlist", "shortlist_item"):
         assert q(c, f"SELECT count(*) FROM {table} WHERE organization_id IS NOT NULL AND data_source <> 'DEMO'")[0][0] == 0, table
     # staff sits on shared (public) sites, i.e. real institutions from ALIMS / ClinicalTrials.gov
     public_staff = q(c, """SELECT count(*) FROM site_staff ss JOIN site s ON s.id = ss.site_id

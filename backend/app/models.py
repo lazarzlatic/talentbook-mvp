@@ -538,8 +538,43 @@ class ComplianceFlag(Owned, Base):
     )
 
 
+# ------------------------------------------------------------------ FR-10 shortlists
+class Shortlist(Owned, Base):
+    """A saved list of sites for a study, with the search profile that produced it (to repeat the search)."""
+
+    __tablename__ = "shortlist"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(Text)
+    indication_id: Mapped[int | None] = mapped_column(ForeignKey("indication.id", ondelete="SET NULL"), index=True)
+    search_profile: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+    indication: Mapped[Indication | None] = relationship()
+    items: Mapped[list["ShortlistItem"]] = relationship(back_populates="shortlist", cascade="all, delete-orphan",
+                                                        order_by="ShortlistItem.position")
+
+    __table_args__ = (*owned_checks("shortlist"),)
+
+
+class ShortlistItem(Owned, Base):
+    __tablename__ = "shortlist_item"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shortlist_id: Mapped[int] = mapped_column(ForeignKey("shortlist.id", ondelete="CASCADE"), index=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("site.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str | None] = mapped_column(Text)
+    snapshot: Mapped[dict | None] = mapped_column(JSONB)  # search result for the site when it was added
+
+    shortlist: Mapped[Shortlist] = relationship(back_populates="items")
+    site: Mapped[Site] = relationship()
+
+    __table_args__ = (*owned_checks("shortlist_item"), UniqueConstraint("shortlist_id", "site_id", name="uq_shortlist_site"))
+
+
 # tables whose rows carry organization_id (used by tenancy.py and tests)
 OWNED_MODELS = [Person, Employer, InstitutionAlias, Site, SiteIndication, SiteStaff, PersonIndication, Qualification,
-                Study, StudySite, StudySiteRevision, StudyRole, Rating, ComplianceFlag]
+                Study, StudySite, StudySiteRevision, StudyRole, Rating, ComplianceFlag, Shortlist, ShortlistItem]
 # children that inherit visibility from person
 PERSON_CHILDREN = [Employment, Education, PersonSkill]

@@ -124,6 +124,15 @@ export interface SiteSearchItem {
 export interface SiteSearchResult {
   total: number; weights: Record<WeightKey, number>; excluded: { code: string; label: string; count: number }[]; items: SiteSearchItem[]
 }
+export interface Shortlist extends Owned {
+  id: number; name: string; note: string | null; indication: Indication | null; search_profile: SiteSearchInput
+  created_at: string; item_count: number
+}
+export interface ShortlistItem extends Owned {
+  id: number; site: SiteRef; employer: EmployerRef; position: number; note: string | null
+  passes_filters: boolean; result: SiteSearchItem | null; from_snapshot: boolean
+}
+export interface ShortlistDetail extends Shortlist { items: ShortlistItem[] }
 export interface SearchOptions { equipment: string[]; weights: Record<WeightKey, number>; weight_labels: Record<WeightKey, string> }
 
 // ---------------------------------------------------------------- session (token + APP_ADMIN organization filter)
@@ -223,6 +232,35 @@ export const api = {
 
   searchSites: (b: SiteSearchInput) => request<SiteSearchResult>('POST', '/api/search/sites', b),
   searchOptions: () => request<SearchOptions>('GET', '/api/search/options'),
+
+  shortlists: () => request<Shortlist[]>('GET', '/api/shortlists'),
+  shortlist: (id: number) => request<ShortlistDetail>('GET', `/api/shortlists/${id}`),
+  createShortlist: (b: { name: string; note: string | null; search_profile: SiteSearchInput }) =>
+    request<ShortlistDetail>('POST', '/api/shortlists', b),
+  updateShortlist: (id: number, b: { name: string; note: string | null }) => request<ShortlistDetail>('PUT', `/api/shortlists/${id}`, b),
+  deleteShortlist: (id: number) => request<void>('DELETE', `/api/shortlists/${id}`),
+  addShortlistItem: (id: number, b: { site_id: number; note: string | null }) => request<ShortlistDetail>('POST', `/api/shortlists/${id}/items`, b),
+  updateShortlistItem: (id: number, note: string | null) => request<ShortlistDetail>('PUT', `/api/shortlist-items/${id}`, { note }),
+  deleteShortlistItem: (id: number) => request<ShortlistDetail>('DELETE', `/api/shortlist-items/${id}`),
+  exportShortlist: (id: number) => download(`/api/shortlists/${id}/export.csv`, `uzi-izbor-${id}.csv`),
+  exportPerson: (id: number) => download(`/api/people/${id}/export`, `osoba-${id}.json`),
+}
+
+/** Authenticated file download (CSV, JSON): fetch with the token, then save through a temporary link. */
+async function download(url: string, filename: string): Promise<void> {
+  const headers: Record<string, string> = {}
+  if (session.token) headers.Authorization = `Bearer ${session.token}`
+  if (session.orgFilter) url += (url.includes('?') ? '&' : '?') + `organization_id=${session.orgFilter}`
+  const res = await fetch(url, { headers })
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  const href = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = href
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 1000)
 }
 
 export function formatMonths(m: number): string {

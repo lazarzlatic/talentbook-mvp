@@ -1,18 +1,20 @@
 import {
   Alert, Autocomplete, Box, Button, ButtonBase, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent,
   DialogTitle, Drawer, FormControlLabel, FormGroup, IconButton, LinearProgress, Link, MenuItem, Pagination, Paper, Slider,
-  Stack, TextField, Tooltip, Typography,
+  Snackbar, Stack, TextField, Tooltip, Typography,
 } from '@mui/material'
 import CloseIcon from '@mui/icons-material/Close'
 import GroupsIcon from '@mui/icons-material/GroupsOutlined'
+import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd'
 import TuneIcon from '@mui/icons-material/Tune'
 import { useEffect, useMemo, useState } from 'react'
-import { Link as RouterLink, useLocation } from 'react-router-dom'
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   api, formatMonths, ROLE_LABEL, ROLES, type Indication, type Role, type SearchOptions, type SiteSearchInput,
   type SiteSearchItem, type SiteSearchResult, type WeightKey,
 } from '../api'
 import { DemoBadge, ErrorBox } from '../components/common'
+import AddToShortlistDialog from '../components/AddToShortlistDialog'
 import IndicationPicker from '../components/IndicationPicker'
 
 const PAGE = 10
@@ -42,6 +44,14 @@ export function toInput(p: Profile, offset = 0): SiteSearchInput {
   }
 }
 
+export function profileFrom(input: SiteSearchInput, indication: Indication | null): Profile {
+  return {
+    indication, phase: input.phase ?? '', country: input.country ?? '', city: input.city ?? '', patients_needed: input.patients_needed,
+    required_roles: input.required_roles, required_equipment: input.required_equipment, required_skills: input.required_skills,
+    languages: input.languages, weights: { ...DEFAULT_WEIGHTS, ...(input.weights ?? {}) },
+  }
+}
+
 function loadProfile(): Profile {
   try { return { ...EMPTY, ...JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}') } } catch { return EMPTY }
 }
@@ -62,6 +72,9 @@ export default function FindTeamPage() {
   const [error, setError] = useState<string | null>(null)
   const [weightsOpen, setWeightsOpen] = useState(false)
   const [breakdown, setBreakdown] = useState<SiteSearchItem | null>(null)
+  const [adding, setAdding] = useState<SiteSearchItem | null>(null)
+  const [added, setAdded] = useState<{ id: number; name: string } | null>(null)
+  const navigate = useNavigate()
 
   useEffect(() => {
     api.searchOptions().then(setOptions).catch(() => {})
@@ -78,7 +91,9 @@ export default function FindTeamPage() {
       .finally(() => setBusy(false))
   }
 
-  useEffect(() => { if (incoming?.indication) run(incoming) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (incoming?.indication) { run(incoming); navigate('.', { replace: true, state: null }) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (patch: Partial<Profile>) => setProfile((p) => ({ ...p, ...patch }))
   const weightsChanged = useMemo(() => (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).some((k) => profile.weights[k] !== DEFAULT_WEIGHTS[k]), [profile.weights])
@@ -169,7 +184,11 @@ export default function FindTeamPage() {
               <Alert severity="info">Nijedan centar ne prolazi obavezne uslove. Probajte drugu indikaciju iz iste oblasti, bez grada ili bez opreme.</Alert>
             )}
             <Stack spacing={1.5}>
-              {result.items.map((item) => <SiteCard key={item.site.id} item={item} onScore={() => setBreakdown(item)} />)}
+              {result.items.map((item) => (
+                <SiteCard key={item.site.id} item={item} onScore={() => setBreakdown(item)} actions={
+                  <Button size="small" startIcon={<PlaylistAddIcon />} onClick={() => setAdding(item)}>Uži izbor</Button>
+                } />
+              ))}
             </Stack>
             {result.total > PAGE && (
               <Pagination
@@ -188,6 +207,17 @@ export default function FindTeamPage() {
         onApply={(w) => { const next = { ...profile, weights: w }; setProfile(next); setWeightsOpen(false); if (next.indication) run(next) }}
       />
       <BreakdownDialog item={breakdown} onClose={() => setBreakdown(null)} />
+      <AddToShortlistDialog
+        item={adding} profile={ran?.indication ? toInput(ran) : null}
+        defaultName={ran?.indication ? `${ran.indication.code}${ran.phase ? ` faza ${ran.phase}` : ''} – ${new Date().toLocaleDateString('sr-RS')}` : ''}
+        onClose={() => setAdding(null)}
+        onAdded={(id, name) => { setAdding(null); setAdded({ id, name }) }}
+      />
+      <Snackbar
+        open={!!added} autoHideDuration={5000} onClose={() => setAdded(null)}
+        message={added ? `Dodato u „${added.name}”` : ''}
+        action={<Button color="inherit" size="small" onClick={() => added && navigate(`/shortlists/${added.id}`)}>Otvori</Button>}
+      />
     </Box>
   )
 }

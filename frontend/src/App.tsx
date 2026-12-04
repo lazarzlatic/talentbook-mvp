@@ -17,6 +17,8 @@ import FindTeamPage from './pages/FindTeamPage'
 import LoginPage from './pages/LoginPage'
 import PersonPage from './pages/PersonPage'
 import SearchPage from './pages/SearchPage'
+import ShortlistPage from './pages/ShortlistPage'
+import ShortlistsPage from './pages/ShortlistsPage'
 import SitePage from './pages/SitePage'
 import SitesPage from './pages/SitesPage'
 import SkillsPage from './pages/SkillsPage'
@@ -27,6 +29,7 @@ import StudySitePage from './pages/StudySitePage'
 
 const nav = [
   { to: '/', label: 'Nađi tim' },
+  { to: '/shortlists', label: 'Uži izbor' },
   { to: '/people', label: 'Ljudi' },
   { to: '/sites', label: 'Centri' },
   { to: '/studies', label: 'Studije' },
@@ -106,6 +109,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<FindTeamPage />} />
           <Route path="/people" element={<SearchPage />} />
+          <Route path="/shortlists" element={<ShortlistsPage />} />
+          <Route path="/shortlists/:id" element={<ShortlistPage />} />
           <Route path="/people/:id" element={<PersonPage />} />
           <Route path="/sites" element={<SitesPage />} />
           <Route path="/sites/:id" element={<SitePage />} />
