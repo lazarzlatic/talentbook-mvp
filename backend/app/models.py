@@ -1,72 +1,143 @@
 from datetime import date, datetime
 
 from sqlalchemy import (
+    ARRAY,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
+from . import enums as E
 from .db import Base
 
 
-class Person(Base):
-    __tablename__ = "person"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    first_name: Mapped[str] = mapped_column(String(100))
-    last_name: Mapped[str] = mapped_column(String(100))
-    headline: Mapped[str | None] = mapped_column(String(200))
-    email: Mapped[str | None] = mapped_column(String(200), unique=True)
-    location: Mapped[str | None] = mapped_column(String(120))
-    summary: Mapped[str | None] = mapped_column(Text)
+# ------------------------------------------------------------------ mixins
+class Timestamps:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-    employments: Mapped[list["Employment"]] = relationship(
-        back_populates="person", cascade="all, delete-orphan", order_by="Employment.start_date.desc()"
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
-    educations: Mapped[list["Education"]] = relationship(
-        back_populates="person", cascade="all, delete-orphan", order_by="Education.end_year.desc().nullsfirst()"
-    )
-    skills: Mapped[list["PersonSkill"]] = relationship(back_populates="person", cascade="all, delete-orphan")
 
 
-class Employer(Base):
-    __tablename__ = "employer"
+class Owned(Timestamps):
+    """Visibility + provenance (CRO/04 "Zajednička polja").
+
+    organization_id NULL = shared row (catalogs, public data), visible to everyone, editable by APP_ADMIN only.
+    Otherwise the row belongs to that CRO. Filtering happens in app/tenancy.py, never per endpoint.
+    """
+
+    __owned__ = True
+
+    @declared_attr
+    def organization_id(cls) -> Mapped[int | None]:
+        return mapped_column(ForeignKey("organization.id", ondelete="RESTRICT"), index=True)
+
+    data_source: Mapped[str] = mapped_column(String(20), default="CRO", server_default="CRO")
+    source_ref: Mapped[str | None] = mapped_column(Text)
+
+    @declared_attr
+    def created_by(cls) -> Mapped[int | None]:
+        return mapped_column(ForeignKey("app_user.id", ondelete="SET NULL"))
+
+
+def owned_checks(table: str) -> tuple:
+    return (CheckConstraint(E.check_in("data_source", E.DATA_SOURCE), name=f"ck_{table}_data_source"),)
+
+
+# ------------------------------------------------------------------ organizations & users
+class Organization(Timestamps, Base):
+    __tablename__ = "organization"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(200))
-    industry: Mapped[str | None] = mapped_column(String(120))
-    location: Mapped[str | None] = mapped_column(String(120))
-    website: Mapped[str | None] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    kind: Mapped[str] = mapped_column(String(20), default="CRO")
+    country: Mapped[str | None] = mapped_column(String(80))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
-    employments: Mapped[list["Employment"]] = relationship(back_populates="employer")
-
-    __table_args__ = (Index("uq_employer_name_ci", func.lower(name), unique=True),)
+    __table_args__ = (CheckConstraint(E.check_in("kind", E.ORG_KIND), name="ck_organization_kind"),)
 
 
-class Employment(Base):
-    __tablename__ = "employment"
+class AppUser(Timestamps, Base):
+    __tablename__ = "app_user"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
-    employer_id: Mapped[int] = mapped_column(ForeignKey("employer.id", ondelete="RESTRICT"), index=True)
-    title: Mapped[str] = mapped_column(String(200))
-    start_date: Mapped[date] = mapped_column(Date)
-    end_date: Mapped[date | None] = mapped_column(Date)  # NULL = current job
-    description: Mapped[str | None] = mapped_column(Text)
+    email: Mapped[str] = mapped_column(String(200))
+    password_hash: Mapped[str] = mapped_column(String(200))
+    full_name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organization.id", ondelete="RESTRICT"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    person: Mapped[Person] = relationship(back_populates="employments")
-    employer: Mapped[Employer] = relationship(back_populates="employments")
+    organization: Mapped[Organization | None] = relationship()
 
-    __table_args__ = (CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_employment_dates"),)
+    __table_args__ = (
+        Index("uq_app_user_email_ci", func.lower(email), unique=True),
+        CheckConstraint(E.check_in("role", E.USER_ROLE), name="ck_app_user_role"),
+        CheckConstraint(
+            "(role = 'APP_ADMIN' AND organization_id IS NULL) OR (role = 'CRO_ADMIN' AND organization_id IS NOT NULL)",
+            name="ck_app_user_role_org",
+        ),
+    )
+
+
+# ------------------------------------------------------------------ catalogs (shared, no organization_id)
+class TherapeuticArea(Timestamps, Base):
+    __tablename__ = "therapeutic_area"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    mkb_ranges: Mapped[list[str]] = mapped_column(ARRAY(String(20)), default=list, server_default="{}")
+
+
+class Indication(Timestamps, Base):
+    __tablename__ = "indication"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(10), unique=True)
+    name_sr: Mapped[str] = mapped_column(Text)  # as in the source file (may be Cyrillic)
+    name_sr_latn: Mapped[str] = mapped_column(Text)  # Latin script, shown in the UI
+    chapter: Mapped[str | None] = mapped_column(String(10))
+    parent_code: Mapped[str | None] = mapped_column(String(10), index=True)
+    therapeutic_area_id: Mapped[int | None] = mapped_column(
+        ForeignKey("therapeutic_area.id", ondelete="SET NULL"), index=True
+    )
+    # lower-case, diacritics folded ("pluca" finds "pluća"); trigram-indexed
+    search_text: Mapped[str] = mapped_column(Text)
+
+    therapeutic_area: Mapped[TherapeuticArea | None] = relationship()
+
+    __table_args__ = (
+        Index("ix_indication_search_trgm", "search_text", postgresql_using="gin", postgresql_ops={"search_text": "gin_trgm_ops"}),
+    )
+
+
+class ImportRun(Base):
+    __tablename__ = "import_run"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(10))
+    source_file: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created: Mapped[int] = mapped_column(Integer, default=0)
+    updated: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[list] = mapped_column(JSONB, default=list)
+
+    __table_args__ = (CheckConstraint(E.check_in("source", E.IMPORT_SOURCE), name="ck_import_run_source"),)
 
 
 class School(Base):
@@ -76,9 +147,117 @@ class School(Base):
     name: Mapped[str] = mapped_column(String(200))
     location: Mapped[str | None] = mapped_column(String(120))
 
-    educations: Mapped[list["Education"]] = relationship(back_populates="school")
-
     __table_args__ = (Index("uq_school_name_ci", func.lower(name), unique=True),)
+
+
+class Skill(Base):
+    __tablename__ = "skill"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    category: Mapped[str | None] = mapped_column(String(80))  # incl. 'procedure', 'system'
+
+    __table_args__ = (Index("uq_skill_name_ci", func.lower(name), unique=True),)
+
+
+# ------------------------------------------------------------------ people (tenant data)
+class Person(Owned, Base):
+    __tablename__ = "person"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    first_name: Mapped[str] = mapped_column(String(100))
+    last_name: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str | None] = mapped_column(String(40))
+    specialty: Mapped[str | None] = mapped_column(String(160))
+    subspecialty: Mapped[str | None] = mapped_column(String(160))
+    headline: Mapped[str | None] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(200))
+    location: Mapped[str | None] = mapped_column(String(120))
+    summary: Mapped[str | None] = mapped_column(Text)
+    languages: Mapped[list[str]] = mapped_column(ARRAY(String(8)), default=list, server_default="{}")
+    availability_status: Mapped[str | None] = mapped_column(String(20))
+    max_new_studies: Mapped[int | None] = mapped_column(SmallInteger)
+    availability_updated_at: Mapped[date | None] = mapped_column(Date)
+    consent_basis: Mapped[str] = mapped_column(String(30), default="LEGITIMATE_INTEREST", server_default="LEGITIMATE_INTEREST")
+    consent_date: Mapped[date | None] = mapped_column(Date)
+    visible_to_cro: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+
+    employments: Mapped[list["Employment"]] = relationship(back_populates="person", cascade="all, delete-orphan")
+    educations: Mapped[list["Education"]] = relationship(
+        back_populates="person", cascade="all, delete-orphan", order_by="Education.end_year.desc().nullsfirst()"
+    )
+    skills: Mapped[list["PersonSkill"]] = relationship(back_populates="person", cascade="all, delete-orphan")
+    qualifications: Mapped[list["Qualification"]] = relationship(
+        back_populates="person", cascade="all, delete-orphan", order_by="Qualification.expires_on.desc().nullslast()"
+    )
+    indications: Mapped[list["PersonIndication"]] = relationship(back_populates="person", cascade="all, delete-orphan")
+    site_roles: Mapped[list["SiteStaff"]] = relationship(back_populates="person", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        *owned_checks("person"),
+        # email is optional (many NULLs allowed); shared persons (organization_id NULL) are compared too
+        Index("uq_person_email_org", "organization_id", func.lower(email), unique=True,
+              postgresql_nulls_not_distinct=True, postgresql_where=email.isnot(None)),
+        CheckConstraint(E.check_in("availability_status", E.AVAILABILITY), name="ck_person_availability"),
+        CheckConstraint(E.check_in("consent_basis", E.CONSENT_BASIS), name="ck_person_consent_basis"),
+    )
+
+
+class Employer(Owned, Base):
+    """Employer; with kind=HEALTHCARE_INSTITUTION it is the institution ("ustanova") that contains sites."""
+
+    __tablename__ = "employer"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30), default="COMPANY", server_default="COMPANY")
+    industry: Mapped[str | None] = mapped_column(String(120))
+    location: Mapped[str | None] = mapped_column(String(120))
+    city: Mapped[str | None] = mapped_column(String(120))
+    country: Mapped[str | None] = mapped_column(String(80))
+    is_public: Mapped[bool | None] = mapped_column(Boolean)
+    website: Mapped[str | None] = mapped_column(String(200))
+
+    employments: Mapped[list["Employment"]] = relationship(back_populates="employer")
+    sites: Mapped[list["Site"]] = relationship(back_populates="employer")
+    aliases: Mapped[list["InstitutionAlias"]] = relationship(back_populates="employer", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        *owned_checks("employer"),
+        CheckConstraint(E.check_in("kind", E.EMPLOYER_KIND), name="ck_employer_kind"),
+        # unique per owner: another CRO's private employer must not cause a 409 (it would reveal it exists)
+        Index("uq_employer_org_name_ci", "organization_id", func.lower(name), unique=True, postgresql_nulls_not_distinct=True),
+    )
+
+
+class InstitutionAlias(Owned, Base):
+    __tablename__ = "institution_alias"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employer_id: Mapped[int] = mapped_column(ForeignKey("employer.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(250))
+
+    employer: Mapped[Employer] = relationship(back_populates="aliases")
+
+    __table_args__ = (*owned_checks("institution_alias"), Index("uq_institution_alias_ci", func.lower(alias), unique=True))
+
+
+# --- children of person: no organization_id, visibility inherited from the person (tenancy.py)
+class Employment(Base):
+    __tablename__ = "employment"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    employer_id: Mapped[int] = mapped_column(ForeignKey("employer.id", ondelete="RESTRICT"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    description: Mapped[str | None] = mapped_column(Text)
+
+    person: Mapped[Person] = relationship(back_populates="employments")
+    employer: Mapped[Employer] = relationship(back_populates="employments")
+
+    __table_args__ = (CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_employment_dates"),)
 
 
 class Education(Base):
@@ -93,19 +272,7 @@ class Education(Base):
     end_year: Mapped[int | None] = mapped_column(Integer)
 
     person: Mapped[Person] = relationship(back_populates="educations")
-    school: Mapped[School] = relationship(back_populates="educations")
-
-
-class Skill(Base):
-    __tablename__ = "skill"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(100))
-    category: Mapped[str | None] = mapped_column(String(80))
-
-    people: Mapped[list["PersonSkill"]] = relationship(back_populates="skill")
-
-    __table_args__ = (Index("uq_skill_name_ci", func.lower(name), unique=True),)
+    school: Mapped[School] = relationship()
 
 
 class PersonSkill(Base):
@@ -113,10 +280,117 @@ class PersonSkill(Base):
 
     person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), primary_key=True)
     skill_id: Mapped[int] = mapped_column(ForeignKey("skill.id", ondelete="CASCADE"), primary_key=True, index=True)
-    level: Mapped[int] = mapped_column(SmallInteger, default=3)  # 1 = beginner … 5 = expert
+    level: Mapped[int] = mapped_column(SmallInteger, default=3)
     years: Mapped[int | None] = mapped_column(SmallInteger)
 
     person: Mapped[Person] = relationship(back_populates="skills")
-    skill: Mapped[Skill] = relationship(back_populates="people")
+    skill: Mapped[Skill] = relationship()
 
     __table_args__ = (CheckConstraint("level BETWEEN 1 AND 5", name="ck_person_skill_level"),)
+
+
+# ------------------------------------------------------------------ sites (CRO/04 model)
+class Site(Owned, Base):
+    __tablename__ = "site"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employer_id: Mapped[int] = mapped_column(ForeignKey("employer.id", ondelete="RESTRICT"), index=True)
+    name: Mapped[str] = mapped_column(String(250))
+    city: Mapped[str | None] = mapped_column(String(120))
+    country: Mapped[str | None] = mapped_column(String(80))
+    equipment: Mapped[list[str]] = mapped_column(ARRAY(String(80)), default=list, server_default="{}")
+    ec_turnaround_days: Mapped[int | None] = mapped_column(SmallInteger)
+    contract_turnaround_days: Mapped[int | None] = mapped_column(SmallInteger)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    employer: Mapped[Employer] = relationship(back_populates="sites")
+    indications: Mapped[list["SiteIndication"]] = relationship(back_populates="site", cascade="all, delete-orphan")
+    staff: Mapped[list["SiteStaff"]] = relationship(back_populates="site", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        *owned_checks("site"),
+        Index("uq_site_employer_name_org", "employer_id", func.lower(name), "organization_id", unique=True, postgresql_nulls_not_distinct=True),
+    )
+
+
+class SiteIndication(Owned, Base):
+    __tablename__ = "site_indication"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("site.id", ondelete="CASCADE"), index=True)
+    indication_id: Mapped[int] = mapped_column(ForeignKey("indication.id", ondelete="RESTRICT"), index=True)
+    patients_per_year: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(20), default="SELF_REPORTED", server_default="SELF_REPORTED")
+
+    site: Mapped[Site] = relationship(back_populates="indications")
+    indication: Mapped[Indication] = relationship()
+
+    __table_args__ = (
+        *owned_checks("site_indication"),
+        CheckConstraint(E.check_in("source", E.INDICATION_SOURCE), name="ck_site_indication_source"),
+        CheckConstraint("patients_per_year IS NULL OR patients_per_year >= 0", name="ck_site_indication_patients"),
+        UniqueConstraint("site_id", "indication_id", "organization_id", name="uq_site_indication", postgresql_nulls_not_distinct=True),
+    )
+
+
+class SiteStaff(Owned, Base):
+    __tablename__ = "site_staff"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("site.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)  # NULL = current
+    research_fte: Mapped[float | None] = mapped_column(Float)
+    is_backup: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+    site: Mapped[Site] = relationship(back_populates="staff")
+    person: Mapped[Person] = relationship(back_populates="site_roles")
+
+    __table_args__ = (
+        *owned_checks("site_staff"),
+        CheckConstraint(E.check_in("role", E.STAFF_ROLE), name="ck_site_staff_role"),
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_site_staff_dates"),
+        CheckConstraint("research_fte IS NULL OR (research_fte >= 0 AND research_fte <= 1)", name="ck_site_staff_fte"),
+    )
+
+
+class PersonIndication(Owned, Base):
+    __tablename__ = "person_indication"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    indication_id: Mapped[int] = mapped_column(ForeignKey("indication.id", ondelete="RESTRICT"), index=True)
+    years: Mapped[int | None] = mapped_column(SmallInteger)
+
+    person: Mapped[Person] = relationship(back_populates="indications")
+    indication: Mapped[Indication] = relationship()
+
+    __table_args__ = (*owned_checks("person_indication"), UniqueConstraint("person_id", "indication_id", name="uq_person_indication"))
+
+
+class Qualification(Owned, Base):
+    __tablename__ = "qualification"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(10))
+    name: Mapped[str | None] = mapped_column(String(200))
+    issued_on: Mapped[date | None] = mapped_column(Date)
+    expires_on: Mapped[date | None] = mapped_column(Date)
+    issuer: Mapped[str | None] = mapped_column(String(200))
+
+    person: Mapped[Person] = relationship(back_populates="qualifications")
+
+    __table_args__ = (
+        *owned_checks("qualification"),
+        CheckConstraint(E.check_in("type", E.QUALIFICATION_TYPE), name="ck_qualification_type"),
+        CheckConstraint("expires_on IS NULL OR issued_on IS NULL OR expires_on >= issued_on", name="ck_qualification_dates"),
+    )
+
+
+# tables whose rows carry organization_id (used by tenancy.py and tests)
+OWNED_MODELS = [Person, Employer, InstitutionAlias, Site, SiteIndication, SiteStaff, PersonIndication, Qualification]
+# children that inherit visibility from person
+PERSON_CHILDREN = [Employment, Education, PersonSkill]

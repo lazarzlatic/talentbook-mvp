@@ -44,7 +44,7 @@ export default function SkillsDialog({ open, person, onClose, onSaved }: Props) 
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Skills</DialogTitle>
+      <DialogTitle>Veštine, procedure i sistemi</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
@@ -54,9 +54,9 @@ export default function SkillsDialog({ open, person, onClose, onSaved }: Props) 
             inputValue={input}
             onInputChange={(_, v) => setInput(v)}
             onChange={(_, v) => add(v)}
-            renderInput={(p) => <TextField {...p} label="Add skill" helperText="Pick from the list or type a new one and press Enter" />}
+            renderInput={(p) => <TextField {...p} label="Dodaj" helperText="Izaberite sa liste ili upišite novu i pritisnite Enter" />}
           />
-          {items.length === 0 && <Typography color="text.secondary">No skills yet.</Typography>}
+          {items.length === 0 && <Typography color="text.secondary">Ništa nije uneto.</Typography>}
           {items.map((it, idx) => (
             <Stack key={it.name} direction="row" spacing={2} sx={{ alignItems: 'center' }}>
               <Typography sx={{ flex: 1, fontWeight: 500 }}>{it.name}</Typography>
@@ -65,7 +65,7 @@ export default function SkillsDialog({ open, person, onClose, onSaved }: Props) 
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{LEVELS[it.level]}</Typography>
               </Box>
               <TextField
-                size="small" type="number" label="Years" sx={{ width: 90 }}
+                size="small" type="number" label="Godina" sx={{ width: 90 }}
                 value={it.years ?? ''} onChange={(e) => update(idx, { years: e.target.value ? Number(e.target.value) : null })}
               />
               <IconButton onClick={() => setItems(items.filter((_, i) => i !== idx))}><DeleteIcon /></IconButton>
@@ -74,8 +74,8 @@ export default function SkillsDialog({ open, person, onClose, onSaved }: Props) 
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={save}>Save</Button>
+        <Button onClick={onClose}>Otkaži</Button>
+        <Button variant="contained" onClick={save}>Sačuvaj</Button>
       </DialogActions>
     </Dialog>
   )

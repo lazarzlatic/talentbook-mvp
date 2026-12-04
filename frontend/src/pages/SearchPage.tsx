@@ -9,9 +9,9 @@ import WorkHistoryIcon from '@mui/icons-material/WorkHistoryOutlined'
 import { useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import {
-  api, formatMonths, LEVELS, type EmployerListItem, type School, type SearchParams, type SearchResult, type SkillListItem,
+  api, formatMonths, LEVELS, personName, type EmployerListItem, type School, type SearchParams, type SearchResult, type SkillListItem,
 } from '../api'
-import { ErrorBox, Loading, PersonAvatar, SkillChip } from '../components/common'
+import { DemoBadge, ErrorBox, Loading, PersonAvatar, SkillChip } from '../components/common'
 
 const PAGE = 10
 
@@ -87,10 +87,10 @@ export default function SearchPage() {
   const selectedLower = new Set(params.skills.map((s) => s.toLowerCase()))
 
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '320px 1fr' }, gap: 3, alignItems: 'start' }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '320px minmax(0, 1fr)' }, gap: 3, alignItems: 'start' }}>
       <Paper variant="outlined" sx={{ p: 2.5, position: { md: 'sticky' }, top: { md: 88 } }}>
         <Stack spacing={2.5}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Find people</Typography>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Pretraga ljudi</Typography>
           <Autocomplete
             multiple
             options={skillNames}
@@ -102,21 +102,21 @@ export default function SearchPage() {
                 <Typography variant="caption" color="text.secondary">{skillCount[opt]}</Typography>
               </li>
             )}
-            renderInput={(p) => <TextField {...p} label="Skills" placeholder={params.skills.length ? '' : 'e.g. Python, React'} />}
+            renderInput={(p) => <TextField {...p} label="Veštine, procedure, sistemi" placeholder={params.skills.length ? '' : 'npr. Medidata Rave'} />}
           />
           <Box>
-            <Typography variant="caption" color="text.secondary">Must have</Typography>
+            <Typography variant="caption" color="text.secondary">Mora da ima</Typography>
             <ToggleButtonGroup
               fullWidth size="small" exclusive value={params.mode}
               onChange={(_, v) => v && apply({ mode: v })}
             >
-              <ToggleButton value="all">All skills</ToggleButton>
-              <ToggleButton value="any">Any skill</ToggleButton>
+              <ToggleButton value="all">Sve</ToggleButton>
+              <ToggleButton value="any">Bar jednu</ToggleButton>
             </ToggleButtonGroup>
           </Box>
           <Box sx={{ px: 1 }}>
             <Typography variant="caption" color="text.secondary">
-              Minimum skill level: <b>{LEVELS[draft.min_level]}</b>
+              Minimalni nivo: <b>{LEVELS[draft.min_level]}</b>
             </Typography>
             <Slider
               min={1} max={5} step={1} marks value={draft.min_level}
@@ -125,7 +125,7 @@ export default function SearchPage() {
             />
           </Box>
           <TextField
-            label="Keyword" placeholder="Name, title, summary…" value={draft.q}
+            label="Ključna reč" placeholder="Ime, specijalnost, opis…" value={draft.q}
             onChange={(e) => setDraft({ ...draft, q: e.target.value })}
             slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> } }}
           />
@@ -135,12 +135,12 @@ export default function SearchPage() {
               getOptionLabel={(e) => e.name}
               value={employers.find((e) => e.id === params.employer_id) ?? null}
               onChange={(_, v) => apply({ employer_id: v?.id ?? null, current_only: v ? params.current_only : false })}
-              renderInput={(p) => <TextField {...p} label="Worked at" />}
+              renderInput={(p) => <TextField {...p} label="Radio/la u ustanovi" />}
             />
             <FormControlLabel
               disabled={!params.employer_id}
               control={<Checkbox size="small" checked={params.current_only} onChange={(e) => apply({ current_only: e.target.checked })} />}
-              label={<Typography variant="body2">Currently works there</Typography>}
+              label={<Typography variant="body2">Trenutno radi tamo</Typography>}
             />
           </Box>
           <Autocomplete
@@ -148,17 +148,17 @@ export default function SearchPage() {
             getOptionLabel={(s) => s.name}
             value={schools.find((s) => s.id === params.school_id) ?? null}
             onChange={(_, v) => apply({ school_id: v?.id ?? null })}
-            renderInput={(p) => <TextField {...p} label="School" />}
+            renderInput={(p) => <TextField {...p} label="Škola / fakultet" />}
           />
           <Stack direction="row" spacing={1.5}>
             <TextField
-              label="Min. years exp." type="number" value={draft.min_years ?? ''}
+              label="Min. godina iskustva" type="number" value={draft.min_years ?? ''}
               onChange={(e) => setDraft({ ...draft, min_years: e.target.value ? Number(e.target.value) : null })}
               slotProps={{ htmlInput: { min: 0 } }}
             />
-            <TextField label="Location" value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
+            <TextField label="Grad" value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
           </Stack>
-          <Button onClick={() => setSp(new URLSearchParams(), { replace: true })}>Clear filters</Button>
+          <Button onClick={() => setSp(new URLSearchParams(), { replace: true })}>Poništi filtere</Button>
         </Stack>
       </Paper>
 
@@ -167,7 +167,7 @@ export default function SearchPage() {
         {!result ? <Loading /> : (
           <>
             <Typography color="text.secondary" sx={{ mb: 1.5 }}>
-              <b>{result.total}</b> {result.total === 1 ? 'person' : 'people'} found
+              Pronađeno: <b>{result.total}</b>
             </Typography>
             <Stack spacing={1.5}>
               {result.items.map((p) => (
@@ -176,14 +176,18 @@ export default function SearchPage() {
                     <Stack direction="row" spacing={2}>
                       <PersonAvatar first={p.first_name} last={p.last_name} size={56} />
                       <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography variant="h6" sx={{ lineHeight: 1.2 }}>{p.first_name} {p.last_name}</Typography>
+                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                          <Typography variant="h6" sx={{ lineHeight: 1.2 }}>{personName(p)}</Typography>
+                          <DemoBadge source={p.data_source} />
+                        </Stack>
+                        {p.specialty && <Typography variant="body2">{p.specialty}</Typography>}
                         {p.headline && <Typography color="text.secondary" variant="body2">{p.headline}</Typography>}
                         <Stack direction="row" spacing={2} sx={{ mt: 0.5, color: 'text.secondary', flexWrap: 'wrap' }}>
                           {p.current_employer && (
-                            <Meta icon={<BusinessIcon fontSize="inherit" />}>{p.current_title} @ {p.current_employer}</Meta>
+                            <Meta icon={<BusinessIcon fontSize="inherit" />}>{p.current_title}, {p.current_employer}</Meta>
                           )}
                           {p.location && <Meta icon={<PlaceIcon fontSize="inherit" />}>{p.location}</Meta>}
-                          <Meta icon={<WorkHistoryIcon fontSize="inherit" />}>{formatMonths(p.total_experience_months)} experience</Meta>
+                          <Meta icon={<WorkHistoryIcon fontSize="inherit" />}>{formatMonths(p.total_experience_months)} iskustva</Meta>
                         </Stack>
                         <Stack direction="row" sx={{ mt: 1.25, flexWrap: 'wrap', gap: 0.75 }}>
                           {p.matched_skills.map((s) => <SkillChip key={s.name} {...s} highlighted />)}

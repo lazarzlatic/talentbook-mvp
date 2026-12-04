@@ -47,7 +47,7 @@ export default function EducationDialog({ open, personId, education, onClose, on
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>{education ? 'Edit education' : 'Add education'}</DialogTitle>
+      <DialogTitle>{education ? 'Izmena obrazovanja' : 'Novo obrazovanje'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
@@ -56,25 +56,25 @@ export default function EducationDialog({ open, personId, education, onClose, on
             options={schools.map((s) => s.name)}
             inputValue={school}
             onInputChange={(_, v) => setSchool(v)}
-            renderInput={(p) => <TextField {...p} label="School" required />}
+            renderInput={(p) => <TextField {...p} label="Škola / fakultet" required />}
           />
           <Stack direction="row" spacing={2}>
             <Autocomplete
-              freeSolo fullWidth options={['BSc', 'MSc', 'PhD', 'BA', 'MBA', 'High school', 'Certificate']}
+              freeSolo fullWidth options={['dr med.', 'mr ph.', 'specijalizacija', 'uža specijalizacija', 'magistratura', 'doktorat', 'VMS', 'srednja škola']}
               inputValue={degree} onInputChange={(_, v) => setDegree(v)}
-              renderInput={(p) => <TextField {...p} label="Degree" />}
+              renderInput={(p) => <TextField {...p} label="Zvanje" />}
             />
-            <TextField label="Field of study" fullWidth value={field} onChange={(e) => setField(e.target.value)} />
+            <TextField label="Oblast" fullWidth value={field} onChange={(e) => setField(e.target.value)} />
           </Stack>
           <Stack direction="row" spacing={2}>
-            <TextField label="Start year" type="number" fullWidth value={startYear} onChange={(e) => setStartYear(e.target.value)} />
-            <TextField label="End year" type="number" fullWidth value={endYear} onChange={(e) => setEndYear(e.target.value)} />
+            <TextField label="Godina početka" type="number" fullWidth value={startYear} onChange={(e) => setStartYear(e.target.value)} />
+            <TextField label="Godina završetka" type="number" fullWidth value={endYear} onChange={(e) => setEndYear(e.target.value)} />
           </Stack>
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={!school.trim()}>Save</Button>
+        <Button onClick={onClose}>Otkaži</Button>
+        <Button variant="contained" onClick={save} disabled={!school.trim()}>Sačuvaj</Button>
       </DialogActions>
     </Dialog>
   )
