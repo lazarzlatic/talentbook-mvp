@@ -1,62 +1,131 @@
 // Types mirror backend/app/schemas.py
-export interface Employer { id: number; name: string; industry: string | null; location: string | null; website: string | null }
-export interface EmployerListItem extends Employer { people_count: number; current_count: number }
-export interface School { id: number; name: string; location: string | null }
-export interface Skill { id: number; name: string; category: string | null }
-export interface SkillListItem extends Skill { people_count: number }
+export type Role = 'PI' | 'SUB_I' | 'CRC' | 'STUDY_NURSE' | 'PHARMACIST'
+export const ROLES: Role[] = ['PI', 'SUB_I', 'CRC', 'STUDY_NURSE', 'PHARMACIST']
+export const ROLE_LABEL: Record<string, string> = {
+  PI: 'PI', SUB_I: 'Sub-I', CRC: 'CRC', STUDY_NURSE: 'Study Nurse', PHARMACIST: 'Farmaceut',
+}
+export const AVAILABILITY_LABEL: Record<string, string> = {
+  AVAILABLE: 'Prima nove studije', LIMITED: 'Ograničeno', NOT_AVAILABLE: 'Ne prima nove studije',
+}
+export const QUAL_LABEL: Record<string, string> = { GCP: 'GCP', LICENSE: 'Licenca', IATA: 'IATA', OTHER: 'Ostalo' }
 
-export interface Employment {
-  id: number; employer: Employer; title: string
-  start_date: string; end_date: string | null; description: string | null; months: number
+export interface Owned { organization_id: number | null; data_source: string }
+
+export interface Organization { id: number; name: string; kind: string; country: string | null; is_active: boolean }
+export interface Me {
+  id: number; email: string; full_name: string; role: 'APP_ADMIN' | 'CRO_ADMIN'
+  organization_id: number | null; organization: Organization | null
 }
-export interface Education {
-  id: number; school: School; degree: string | null; field_of_study: string | null
-  start_year: number | null; end_year: number | null
+
+export interface AreaRef { id: number; name: string }
+export interface Area extends AreaRef { mkb_ranges: string[]; indication_count: number }
+export interface Indication { id: number; code: string; name: string; name_sr: string; chapter: string | null; therapeutic_area: AreaRef | null }
+
+export interface EmployerRef { id: number; name: string; kind: string; city: string | null }
+export interface Employer extends Owned {
+  id: number; name: string; kind: string; industry: string | null; location: string | null
+  city: string | null; country: string | null; is_public: boolean | null; website: string | null
 }
+export interface EmployerListItem extends Employer { people_count: number; current_count: number; site_count: number }
+export interface SiteRef { id: number; name: string; city: string | null }
+export interface EmployerDetail extends Employer {
+  people: { person_id: number; name: string; title: string; start_date: string; end_date: string | null; months: number }[]
+  sites: SiteRef[]
+}
+export interface School { id: number; name: string; location: string | null }
+export interface SkillListItem { id: number; name: string; category: string | null; people_count: number }
+
+export interface PersonRef { id: number; first_name: string; last_name: string; title: string | null; specialty: string | null; data_source: string }
+export interface Staff extends Owned {
+  id: number; site_id: number; person: PersonRef; role: Role; start_date: string; end_date: string | null
+  research_fte: number | null; is_backup: boolean; tenure_months: number; has_backup: boolean; gcp_valid: boolean
+}
+export interface SiteIndication extends Owned { id: number; indication: Indication; patients_per_year: number | null; source: string }
+export interface Site extends Owned {
+  id: number; name: string; employer: EmployerRef; city: string | null; country: string | null; equipment: string[]
+  ec_turnaround_days: number | null; contract_turnaround_days: number | null; notes: string | null
+}
+export interface SiteListItem extends Site { current_staff: number; roles_present: Role[]; indication_count: number }
+export interface SiteProfile extends Site {
+  indications: SiteIndication[]; staff_current: Staff[]; staff_past: Staff[]; missing_roles: Role[]
+}
+export interface SiteInput {
+  employer_id?: number | null; employer_name?: string | null; name: string; city: string | null; country: string | null
+  equipment: string[]; ec_turnaround_days: number | null; contract_turnaround_days: number | null; notes: string | null
+}
+export interface StaffInput { person_id: number; role: Role; start_date: string; end_date: string | null; research_fte: number | null; is_backup: boolean }
+
+export interface Employment { id: number; employer: EmployerRef; title: string; start_date: string; end_date: string | null; description: string | null; months: number }
+export interface Education { id: number; school: School; degree: string | null; field_of_study: string | null; start_year: number | null; end_year: number | null }
 export interface PersonSkill { skill_id: number; name: string; category: string | null; level: number; years: number | null }
+export interface Qualification extends Owned {
+  id: number; type: string; name: string | null; issued_on: string | null; expires_on: string | null; issuer: string | null
+  status: 'VALID' | 'EXPIRING' | 'EXPIRED' | 'NO_EXPIRY'
+}
+export interface SiteRole {
+  id: number; site: SiteRef; employer: EmployerRef; role: Role; start_date: string; end_date: string | null
+  research_fte: number | null; is_backup: boolean; tenure_months: number
+}
 
 export interface PersonInput {
-  first_name: string; last_name: string; headline: string | null
-  email: string | null; location: string | null; summary: string | null
+  first_name: string; last_name: string; title: string | null; specialty: string | null; subspecialty: string | null
+  headline: string | null; email: string | null; location: string | null; summary: string | null; languages: string[]
+  consent_basis: 'CONSENT' | 'LEGITIMATE_INTEREST'; consent_date: string | null; visible_to_cro: boolean
 }
-export interface Person extends PersonInput { id: number }
+export interface Person extends PersonInput, Owned { id: number }
 export interface PersonProfile extends Person {
-  employments: Employment[]; educations: Education[]; skills: PersonSkill[]; total_experience_months: number
+  employments: Employment[]; educations: Education[]; skills: PersonSkill[]; qualifications: Qualification[]
+  indications: { id: number; indication: Indication; years: number | null }[]
+  site_roles: SiteRole[]
+  availability: { status: string | null; max_new_studies: number | null; updated_at: string | null; unconfirmed: boolean }
+  gcp_valid: boolean; gcp_expiring: boolean; total_experience_months: number
 }
 
-export interface EmploymentInput {
-  employer_id?: number | null; employer_name?: string | null; title: string
-  start_date: string; end_date: string | null; description: string | null
-}
-export interface EducationInput {
-  school_id?: number | null; school_name?: string | null; degree: string | null
-  field_of_study: string | null; start_year: number | null; end_year: number | null
-}
+export interface EmploymentInput { employer_id?: number | null; employer_name?: string | null; title: string; start_date: string; end_date: string | null; description: string | null }
+export interface EducationInput { school_id?: number | null; school_name?: string | null; degree: string | null; field_of_study: string | null; start_year: number | null; end_year: number | null }
 export interface PersonSkillInput { name: string; level: number; years: number | null }
+export interface QualificationInput { type: string; name: string | null; issued_on: string | null; expires_on: string | null; issuer: string | null }
 
 export interface MatchedSkill { name: string; level: number }
-export interface PersonSearchItem {
-  id: number; first_name: string; last_name: string; headline: string | null; location: string | null
-  current_title: string | null; current_employer: string | null; total_experience_months: number
+export interface PersonSearchItem extends Owned {
+  id: number; first_name: string; last_name: string; title: string | null; specialty: string | null; headline: string | null
+  location: string | null; current_title: string | null; current_employer: string | null; total_experience_months: number
   matched_skills: MatchedSkill[]; top_skills: MatchedSkill[]; score: number
 }
 export interface SearchResult { total: number; items: PersonSearchItem[] }
-export interface EmployerDetail extends Employer {
-  people: { person_id: number; name: string; title: string; start_date: string; end_date: string | null; months: number }[]
-}
-
 export interface SearchParams {
   skills: string[]; mode: 'all' | 'any'; min_level: number; q: string
   employer_id: number | null; current_only: boolean; school_id: number | null
   min_years: number | null; location: string; limit: number; offset: number
 }
 
+// ---------------------------------------------------------------- session (token + APP_ADMIN organization filter)
+const TOKEN_KEY = 'tb.token'
+const ORG_KEY = 'tb.org'
+
+function storageGet(k: string): string | null {
+  try { return localStorage.getItem(k) } catch { return null }
+}
+function storageSet(k: string, v: string | null) {
+  try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* private mode */ }
+}
+
+export const session = {
+  get token() { return storageGet(TOKEN_KEY) },
+  set token(v: string | null) { storageSet(TOKEN_KEY, v) },
+  get orgFilter(): number | null { const v = storageGet(ORG_KEY); return v ? Number(v) : null },
+  set orgFilter(v: number | null) { storageSet(ORG_KEY, v === null ? null : String(v)) },
+  onUnauthorized: () => {},
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (session.token) headers.Authorization = `Bearer ${session.token}`
+  // APP_ADMIN organization filter applies to every request (backend ignores it for CRO_ADMIN)
+  if (session.orgFilter) url += (url.includes('?') ? '&' : '?') + `organization_id=${session.orgFilter}`
+  const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined })
+  if (res.status === 401 && !url.startsWith('/api/auth/login')) session.onUnauthorized()
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
     try {
@@ -79,23 +148,48 @@ export function searchQuery(p: Partial<SearchParams>): string {
 }
 
 export const api = {
+  login: (email: string, password: string) =>
+    request<{ access_token: string; user: Me }>('POST', '/api/auth/login', { email, password }),
+  me: () => request<Me>('GET', '/api/auth/me'),
+  organizations: () => request<Organization[]>('GET', '/api/organizations'),
+
+  indications: (q: string, areaId?: number | null) =>
+    request<Indication[]>('GET', `/api/indications?${searchQuery({ q, area_id: areaId ?? undefined } as never)}`),
+  indicationSource: () => request<{ source: string; codes: number }>('GET', '/api/indications/source'),
+  areas: () => request<Area[]>('GET', '/api/therapeutic-areas'),
+
   search: (p: Partial<SearchParams>) => request<SearchResult>('GET', `/api/people?${searchQuery(p)}`),
   person: (id: number) => request<PersonProfile>('GET', `/api/people/${id}`),
   createPerson: (b: PersonInput) => request<PersonProfile>('POST', '/api/people', b),
   updatePerson: (id: number, b: PersonInput) => request<PersonProfile>('PUT', `/api/people/${id}`, b),
   deletePerson: (id: number) => request<void>('DELETE', `/api/people/${id}`),
+  addQualification: (pid: number, b: QualificationInput) => request<PersonProfile>('POST', `/api/people/${pid}/qualifications`, b),
+  updateQualification: (pid: number, id: number, b: QualificationInput) => request<PersonProfile>('PUT', `/api/people/${pid}/qualifications/${id}`, b),
+  deleteQualification: (pid: number, id: number) => request<PersonProfile>('DELETE', `/api/people/${pid}/qualifications/${id}`),
+  setAvailability: (pid: number, b: { availability_status: string; max_new_studies: number | null }) =>
+    request<PersonProfile>('PUT', `/api/people/${pid}/availability`, b),
+  setPersonIndications: (pid: number, b: { indication_id: number; years: number | null }[]) =>
+    request<PersonProfile>('PUT', `/api/people/${pid}/indications`, b),
 
   addEmployment: (pid: number, b: EmploymentInput) => request<PersonProfile>('POST', `/api/people/${pid}/employments`, b),
   updateEmployment: (id: number, b: EmploymentInput) => request<PersonProfile>('PUT', `/api/employments/${id}`, b),
   deleteEmployment: (id: number) => request<PersonProfile>('DELETE', `/api/employments/${id}`),
-
   addEducation: (pid: number, b: EducationInput) => request<PersonProfile>('POST', `/api/people/${pid}/educations`, b),
   updateEducation: (id: number, b: EducationInput) => request<PersonProfile>('PUT', `/api/educations/${id}`, b),
   deleteEducation: (id: number) => request<PersonProfile>('DELETE', `/api/educations/${id}`),
-
   setSkills: (pid: number, b: PersonSkillInput[]) => request<PersonProfile>('PUT', `/api/people/${pid}/skills`, b),
 
-  employers: () => request<EmployerListItem[]>('GET', '/api/employers'),
+  sites: (q?: string) => request<SiteListItem[]>('GET', `/api/sites?${searchQuery({ q } as never)}`),
+  site: (id: number) => request<SiteProfile>('GET', `/api/sites/${id}`),
+  createSite: (b: SiteInput) => request<SiteProfile>('POST', '/api/sites', b),
+  updateSite: (id: number, b: SiteInput) => request<SiteProfile>('PUT', `/api/sites/${id}`, b),
+  setSiteIndications: (id: number, b: { indication_id: number; patients_per_year: number | null; source: string }[]) =>
+    request<SiteProfile>('PUT', `/api/sites/${id}/indications`, b),
+  addStaff: (siteId: number, b: StaffInput) => request<SiteProfile>('POST', `/api/sites/${siteId}/staff`, b),
+  updateStaff: (id: number, b: Omit<StaffInput, 'person_id'>) => request<SiteProfile>('PUT', `/api/site-staff/${id}`, b),
+  deleteStaff: (id: number) => request<void>('DELETE', `/api/site-staff/${id}`),
+
+  employers: (kind?: string) => request<EmployerListItem[]>('GET', `/api/employers?${searchQuery({ kind } as never)}`),
   employer: (id: number) => request<EmployerDetail>('GET', `/api/employers/${id}`),
   schools: () => request<School[]>('GET', '/api/schools'),
   skills: () => request<SkillListItem[]>('GET', '/api/skills'),
@@ -104,13 +198,21 @@ export const api = {
 export function formatMonths(m: number): string {
   const y = Math.floor(m / 12)
   const r = m % 12
-  if (!y) return `${r} mo`
-  return r ? `${y} yr ${r} mo` : `${y} yr`
+  if (!y) return `${r} mes.`
+  return r ? `${y} god. ${r} mes.` : `${y} god.`
+}
+
+export function formatDate(d: string | null): string {
+  return d ? new Date(d).toLocaleDateString('sr-Latn-RS', { day: 'numeric', month: 'numeric', year: 'numeric' }) : ''
 }
 
 export function formatPeriod(start: string, end: string | null): string {
-  const f = (d: string) => new Date(d).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
-  return `${f(start)} – ${end ? f(end) : 'Present'}`
+  const f = (d: string) => new Date(d).toLocaleDateString('sr-Latn-RS', { month: 'short', year: 'numeric' })
+  return `${f(start)} – ${end ? f(end) : 'danas'}`
 }
 
-export const LEVELS = ['', 'Beginner', 'Basic', 'Intermediate', 'Advanced', 'Expert']
+export const LEVELS = ['', 'Početnik', 'Osnovno', 'Srednje', 'Napredno', 'Ekspert']
+
+export function personName(p: { first_name: string; last_name: string; title?: string | null }): string {
+  return [p.title, p.first_name, p.last_name].filter(Boolean).join(' ')
+}

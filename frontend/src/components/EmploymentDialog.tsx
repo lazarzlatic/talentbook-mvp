@@ -57,7 +57,7 @@ export default function EmploymentDialog({ open, personId, employment, onClose, 
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>{employment ? 'Edit experience' : 'Add experience'}</DialogTitle>
+      <DialogTitle>{employment ? 'Izmena radnog iskustva' : 'Novo radno iskustvo'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
@@ -66,20 +66,20 @@ export default function EmploymentDialog({ open, personId, employment, onClose, 
             options={employers.map((e) => e.name)}
             inputValue={employer}
             onInputChange={(_, v) => setEmployer(v)}
-            renderInput={(p) => <TextField {...p} label="Employer" required helperText="Pick an existing one or type a new name" />}
+            renderInput={(p) => <TextField {...p} label="Poslodavac" required helperText="Izaberite postojećeg ili upišite novi naziv" />}
           />
-          <TextField label="Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
+          <TextField label="Pozicija" required value={title} onChange={(e) => setTitle(e.target.value)} />
           <Stack direction="row" spacing={2}>
-            <TextField label="From" type="month" required fullWidth value={start} onChange={(e) => setStart(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-            <TextField label="To" type="month" fullWidth disabled={current} value={current ? '' : end} onChange={(e) => setEnd(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+            <TextField label="Od" type="month" required fullWidth value={start} onChange={(e) => setStart(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+            <TextField label="Do" type="month" fullWidth disabled={current} value={current ? '' : end} onChange={(e) => setEnd(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
           </Stack>
-          <FormControlLabel control={<Checkbox checked={current} onChange={(e) => setCurrent(e.target.checked)} />} label="I currently work here" />
-          <TextField label="Description" multiline minRows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+          <FormControlLabel control={<Checkbox checked={current} onChange={(e) => setCurrent(e.target.checked)} />} label="Trenutno radi ovde" />
+          <TextField label="Opis" multiline minRows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={!valid}>Save</Button>
+        <Button onClick={onClose}>Otkaži</Button>
+        <Button variant="contained" onClick={save} disabled={!valid}>Sačuvaj</Button>
       </DialogActions>
     </Dialog>
   )

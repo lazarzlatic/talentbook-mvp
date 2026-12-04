@@ -1,27 +1,132 @@
-from datetime import date
+from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Role = Literal["PI", "SUB_I", "CRC", "STUDY_NURSE", "PHARMACIST"]
+UserRole = Literal["APP_ADMIN", "CRO_ADMIN"]
+Availability = Literal["AVAILABLE", "LIMITED", "NOT_AVAILABLE"]
+QualType = Literal["GCP", "LICENSE", "IATA", "OTHER"]
+EmployerKind = Literal["HEALTHCARE_INSTITUTION", "COMPANY", "OTHER"]
+ConsentBasis = Literal["CONSENT", "LEGITIMATE_INTEREST"]
 
 
 class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# ---------- reference data ----------
-class EmployerIn(BaseModel):
+class OwnedOut(ORM):
+    """Visibility/provenance fields shown on every tenant row (UI: 'Zajedničko', 'DEMO' badges)."""
+
+    organization_id: int | None
+    data_source: str
+
+
+# ------------------------------------------------------------------ auth, organizations, users
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"email": "admin@talentbook.local", "password": "…"}]})
+
+
+class OrganizationIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    industry: str | None = None
-    location: str | None = None
-    website: str | None = None
+    kind: Literal["CRO"] = "CRO"
+    country: str | None = None
+    is_active: bool = True
 
 
-class EmployerOut(ORM, EmployerIn):
+class OrganizationOut(ORM, OrganizationIn):
     id: int
 
 
-class EmployerListItem(EmployerOut):
-    people_count: int
-    current_count: int
+class UserIn(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    full_name: str = Field(min_length=1, max_length=200)
+    role: UserRole
+    organization_id: int | None = None
+    is_active: bool = True
+    password: str | None = Field(None, min_length=8, description="Required when creating a user")
+
+    @model_validator(mode="after")
+    def check_org(self):
+        if self.role == "CRO_ADMIN" and not self.organization_id:
+            raise ValueError("CRO_ADMIN must belong to an organization")
+        if self.role == "APP_ADMIN" and self.organization_id:
+            raise ValueError("APP_ADMIN has no organization")
+        return self
+
+
+class UserOut(ORM):
+    id: int
+    email: str
+    full_name: str
+    role: str
+    organization_id: int | None
+    is_active: bool
+    last_login_at: datetime | None
+
+
+class MeOut(UserOut):
+    organization: OrganizationOut | None
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: MeOut
+
+
+# ------------------------------------------------------------------ catalogs
+class AreaIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    mkb_ranges: list[str] = Field(default_factory=list, examples=[["C00-D48"]])
+
+    @field_validator("mkb_ranges")
+    @classmethod
+    def check_ranges(cls, v: list[str]) -> list[str]:
+        from .catalogs import valid_range
+
+        v = [r.strip().upper() for r in v if r.strip()]
+        bad = [r for r in v if not valid_range(r)]
+        if bad:
+            raise ValueError(f"Invalid MKB-10 range(s): {', '.join(bad)} (expected e.g. C00-D48)")
+        return v
+
+
+class AreaOut(ORM, AreaIn):
+    id: int
+
+
+class AreaListItem(AreaOut):
+    indication_count: int
+
+
+class AreaRef(ORM):
+    id: int
+    name: str
+
+
+class IndicationOut(ORM):
+    id: int
+    code: str
+    name: str = Field(validation_alias="name_sr_latn")
+    name_sr: str
+    chapter: str | None
+    therapeutic_area: AreaRef | None
+
+
+class ImportRunOut(ORM):
+    id: int
+    source: str
+    source_file: str | None
+    started_at: datetime
+    finished_at: datetime | None
+    created: int
+    updated: int
+    skipped: int
+    errors: list
 
 
 class SchoolIn(BaseModel):
@@ -35,7 +140,7 @@ class SchoolOut(ORM, SchoolIn):
 
 class SkillIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    category: str | None = None
+    category: str | None = Field(None, examples=["procedure", "system"])
 
 
 class SkillOut(ORM, SkillIn):
@@ -46,10 +151,184 @@ class SkillListItem(SkillOut):
     people_count: int
 
 
-# ---------- profile parts ----------
-class EmploymentIn(BaseModel):
-    """Pass employer_id, or employer_name to find-or-create the employer."""
+# ------------------------------------------------------------------ employers / institutions
+class EmployerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: EmployerKind = "HEALTHCARE_INSTITUTION"
+    industry: str | None = None
+    location: str | None = None
+    city: str | None = None
+    country: str | None = None
+    is_public: bool | None = None
+    website: str | None = None
+    organization_id: int | None = Field(None, description="APP_ADMIN only; ignored for CRO_ADMIN")
 
+
+class EmployerRef(ORM):
+    id: int
+    name: str
+    kind: str
+    city: str | None
+
+
+class EmployerOut(OwnedOut):
+    id: int
+    name: str
+    kind: str
+    industry: str | None
+    location: str | None
+    city: str | None
+    country: str | None
+    is_public: bool | None
+    website: str | None
+
+
+class EmployerListItem(EmployerOut):
+    people_count: int
+    current_count: int
+    site_count: int
+
+
+class EmployerAlumnus(BaseModel):
+    person_id: int
+    name: str
+    title: str
+    start_date: date
+    end_date: date | None
+    months: int
+
+
+class SiteRef(ORM):
+    id: int
+    name: str
+    city: str | None
+
+
+class EmployerDetail(EmployerOut):
+    people: list[EmployerAlumnus]
+    sites: list[SiteRef]
+
+
+# ------------------------------------------------------------------ sites
+class SiteIn(BaseModel):
+    employer_id: int | None = None
+    employer_name: str | None = Field(None, description="Institution name; created (as HEALTHCARE_INSTITUTION) if missing")
+    name: str = Field(min_length=1, max_length=250, examples=["Klinika za pulmologiju"])
+    city: str | None = None
+    country: str | None = "Srbija"
+    equipment: list[str] = Field(default_factory=list, examples=[["-80°C zamrzivač", "centrifuga", "EKG"]])
+    ec_turnaround_days: int | None = Field(None, ge=0, le=730)
+    contract_turnaround_days: int | None = Field(None, ge=0, le=730)
+    notes: str | None = None
+    organization_id: int | None = Field(None, description="APP_ADMIN only; ignored for CRO_ADMIN")
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.employer_id and not (self.employer_name or "").strip():
+            raise ValueError("employer_id or employer_name is required")
+        self.equipment = sorted({e.strip() for e in self.equipment if e.strip()})
+        return self
+
+
+class SiteIndicationIn(BaseModel):
+    indication_id: int | None = None
+    code: str | None = Field(None, examples=["C34"])
+    patients_per_year: int | None = Field(None, ge=0)
+    source: Literal["SELF_REPORTED", "VERIFIED"] = "SELF_REPORTED"
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.indication_id and not self.code:
+            raise ValueError("indication_id or code is required")
+        return self
+
+
+class SiteIndicationOut(OwnedOut):
+    id: int
+    indication: IndicationOut
+    patients_per_year: int | None
+    source: str
+
+
+class PersonRef(ORM):
+    id: int
+    first_name: str
+    last_name: str
+    title: str | None
+    specialty: str | None
+    data_source: str
+
+
+class StaffIn(BaseModel):
+    person_id: int
+    role: Role
+    start_date: date
+    end_date: date | None = None
+    research_fte: float | None = Field(None, ge=0, le=1)
+    is_backup: bool = False
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class StaffUpdate(BaseModel):
+    role: Role
+    start_date: date
+    end_date: date | None = None
+    research_fte: float | None = Field(None, ge=0, le=1)
+    is_backup: bool = False
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class StaffOut(OwnedOut):
+    id: int
+    site_id: int
+    person: PersonRef
+    role: str
+    start_date: date
+    end_date: date | None
+    research_fte: float | None
+    is_backup: bool
+    tenure_months: int
+    has_backup: bool  # another active person in the same role at this site
+    gcp_valid: bool
+
+
+class SiteOut(OwnedOut):
+    id: int
+    name: str
+    employer: EmployerRef
+    city: str | None
+    country: str | None
+    equipment: list[str]
+    ec_turnaround_days: int | None
+    contract_turnaround_days: int | None
+    notes: str | None
+
+
+class SiteListItem(SiteOut):
+    current_staff: int
+    roles_present: list[str]
+    indication_count: int
+
+
+class SiteProfile(SiteOut):
+    indications: list[SiteIndicationOut]
+    staff_current: list[StaffOut]
+    staff_past: list[StaffOut]
+    missing_roles: list[str]
+
+
+# ------------------------------------------------------------------ person parts
+class EmploymentIn(BaseModel):
     employer_id: int | None = None
     employer_name: str | None = None
     title: str = Field(min_length=1, max_length=200)
@@ -68,7 +347,7 @@ class EmploymentIn(BaseModel):
 
 class EmploymentOut(ORM):
     id: int
-    employer: EmployerOut
+    employer: EmployerRef
     title: str
     start_date: date
     end_date: date | None
@@ -114,24 +393,122 @@ class PersonSkillOut(BaseModel):
     years: int | None
 
 
-# ---------- person ----------
+class QualificationIn(BaseModel):
+    type: QualType
+    name: str | None = Field(None, examples=["ICH GCP E6(R3)"])
+    issued_on: date | None = None
+    expires_on: date | None = None
+    issuer: str | None = None
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.issued_on and self.expires_on and self.expires_on < self.issued_on:
+            raise ValueError("expires_on must be on or after issued_on")
+        return self
+
+
+class QualificationOut(OwnedOut):
+    id: int
+    type: str
+    name: str | None
+    issued_on: date | None
+    expires_on: date | None
+    issuer: str | None
+    status: Literal["VALID", "EXPIRING", "EXPIRED", "NO_EXPIRY"]  # EXPIRING = within 60 days
+
+
+class AvailabilityIn(BaseModel):
+    availability_status: Availability
+    max_new_studies: int | None = Field(None, ge=0, le=50)
+
+
+class AvailabilityOut(BaseModel):
+    status: str | None
+    max_new_studies: int | None
+    updated_at: date | None
+    unconfirmed: bool  # older than 90 days or never confirmed
+
+
+class PersonIndicationIn(BaseModel):
+    indication_id: int | None = None
+    code: str | None = None
+    years: int | None = Field(None, ge=0, le=60)
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.indication_id and not self.code:
+            raise ValueError("indication_id or code is required")
+        return self
+
+
+class PersonIndicationOut(ORM):
+    id: int
+    indication: IndicationOut
+    years: int | None
+
+
+class SiteRoleOut(BaseModel):
+    id: int
+    site: SiteRef
+    employer: EmployerRef
+    role: str
+    start_date: date
+    end_date: date | None
+    research_fte: float | None
+    is_backup: bool
+    tenure_months: int
+
+
+# ------------------------------------------------------------------ person
 class PersonIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
+    title: str | None = Field(None, examples=["dr", "prim. dr", "prof. dr"])
+    specialty: str | None = None
+    subspecialty: str | None = None
     headline: str | None = None
     email: str | None = None
     location: str | None = None
     summary: str | None = None
+    languages: list[str] = Field(default_factory=list, examples=[["sr", "en"]])
+    consent_basis: ConsentBasis = "LEGITIMATE_INTEREST"
+    consent_date: date | None = None
+    visible_to_cro: bool = True
+    organization_id: int | None = Field(None, description="APP_ADMIN only; ignored for CRO_ADMIN")
+
+    @field_validator("languages")
+    @classmethod
+    def norm_lang(cls, v: list[str]) -> list[str]:
+        return sorted({x.strip().lower() for x in v if x.strip()})
 
 
-class PersonOut(ORM, PersonIn):
+class PersonOut(OwnedOut):
     id: int
+    first_name: str
+    last_name: str
+    title: str | None
+    specialty: str | None
+    subspecialty: str | None
+    headline: str | None
+    email: str | None
+    location: str | None
+    summary: str | None
+    languages: list[str]
+    consent_basis: str
+    consent_date: date | None
+    visible_to_cro: bool
 
 
 class PersonProfile(PersonOut):
     employments: list[EmploymentOut]
     educations: list[EducationOut]
     skills: list[PersonSkillOut]
+    qualifications: list[QualificationOut]
+    indications: list[PersonIndicationOut]
+    site_roles: list[SiteRoleOut]
+    availability: AvailabilityOut
+    gcp_valid: bool
+    gcp_expiring: bool
     total_experience_months: int
 
 
@@ -144,8 +521,12 @@ class PersonSearchItem(BaseModel):
     id: int
     first_name: str
     last_name: str
+    title: str | None
+    specialty: str | None
     headline: str | None
     location: str | None
+    data_source: str
+    organization_id: int | None
     current_title: str | None
     current_employer: str | None
     total_experience_months: int
@@ -157,16 +538,3 @@ class PersonSearchItem(BaseModel):
 class SearchResult(BaseModel):
     total: int
     items: list[PersonSearchItem]
-
-
-class EmployerAlumnus(BaseModel):
-    person_id: int
-    name: str
-    title: str
-    start_date: date
-    end_date: date | None
-    months: int
-
-
-class EmployerDetail(EmployerOut):
-    people: list[EmployerAlumnus]

@@ -18,7 +18,11 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/talent
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/talent_test
       CORS_ORIGINS: http://localhost:5173,http://localhost:8080
+      # secrets come only from the environment / .env (see .env.example)
+      JWT_SECRET: ${JWT_SECRET:-}
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
     ports:
       - "8000:8000"
     depends_on:

@@ -15,18 +15,18 @@ export default function SkillsPage() {
   const groups = skills
     .filter((s) => s.name.toLowerCase().includes(filter.toLowerCase()))
     .reduce<Record<string, SkillListItem[]>>((acc, s) => {
-      ;(acc[s.category ?? 'Other'] ??= []).push(s)
+      ;(acc[s.category ?? 'ostalo'] ??= []).push(s)
       return acc
     }, {})
 
   return (
     <>
-      <Typography variant="h5" sx={{ fontWeight: 700, mb: 2 }}>Skills</Typography>
+      <Typography variant="h5" sx={{ fontWeight: 700, mb: 2 }}>Veštine, procedure i sistemi</Typography>
       <TextField size="small" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} sx={{ mb: 2, width: 300 }} />
       <Stack spacing={2}>
         {Object.entries(groups).sort(([a], [b]) => a.localeCompare(b)).map(([cat, list]) => (
           <Paper key={cat} variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1.5, textTransform: 'uppercase' }}>{cat}</Typography>
+            <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1.5, textTransform: 'uppercase' }}>{({ procedure: 'Procedure', system: 'Sistemi' } as Record<string, string>)[cat] ?? cat}</Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
               {list.map((s) => (
                 <Badge key={s.id} badgeContent={s.people_count} color="primary" max={999}>
